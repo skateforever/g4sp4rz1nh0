@@ -1,0 +1,332 @@
+# g4sp4rz1nh0 — single configuration file for the whole tool.
+#
+# Sourced by the entry script (g4sp4rz1nh0, inside or outside Docker) AND by
+# the host wrapper (g4sp4rz1nh0-docker), so every knob lives here:
+# docker, haproxy, privoxy, tor, countries, runtime paths and defaults.
+#
+# Values only: derived values (timeouts, HAProxy server/client timeout,
+# health-check Host, etc.) are computed where the templates in sources/ are
+# rendered or by the functions in functions/ — never here.
+
+# colours
+# \033 (not \e): macOS/bash 3.2's echo -e does not expand \e, so \033 keeps
+# the same file printable/colorable wherever it is sourced.
+green="\033[32m"
+red="\033[31m"
+reset="\033[0m"
+yellow="\033[33m"
+
+# dates
+date_run=$(date +%Y%m%d)
+
+# user
+user_id=$(id -un)
+
+# defaults
+# CLI-overridable: -l|--local / -r|--remote set infra_type and -p|--paranoid
+# sets change_country_onthefly="yes".
+infra_type="none"
+change_country_onthefly="no"
+
+# runtime tree (everything a run creates lives under g4sp4rz1nh0_dir_temp_files;
+# removed by -k|--kill, -sd|--shutdown and by g4sp4rz1nh0-docker --shutdown)
+g4sp4rz1nh0_dir_temp_files="/tmp/g4sp4rz1nh0"
+tor_dir_temp_files="${g4sp4rz1nh0_dir_temp_files}/tor"
+privoxy_dir_temp_files="${g4sp4rz1nh0_dir_temp_files}/privoxy"
+haproxy_dir_temp_files="${g4sp4rz1nh0_dir_temp_files}/haproxy"
+
+# runtime files
+g4sp4rz1nh0_startup_log="${g4sp4rz1nh0_dir_temp_files}/startup.log"
+g4sp4rz1nh0_access_log="${g4sp4rz1nh0_dir_temp_files}/access.log"
+# Persisted so background helper modes (--country-rotation) reuse the SAME
+# plaintext password the parent run wrote (hashed) into the torrc files.
+g4sp4rz1nh0_control_password_file="${g4sp4rz1nh0_dir_temp_files}/.control_password"
+haproxy_master_proxy_cfg="${haproxy_dir_temp_files}/g4sp4rz1nh0_tor_master_proxy.cfg"
+haproxy_pidfile="${haproxy_dir_temp_files}/haproxy.pid"
+tor_instances_running_list="${tor_dir_temp_files}/instances_running_list.txt"
+tor_current_country_list="${tor_dir_temp_files}/current_country_list.txt"
+tor_used_country_list="${tor_dir_temp_files}/used_country_list.txt"
+# Persisted so --status / --status-loop (fresh entry invocations without -re)
+# can show the relay enforcing mode of the running stack.
+tor_relay_enforcing_mode_file="${tor_dir_temp_files}/.relay_enforcing_mode"
+
+# docker (host-side wrapper g4sp4rz1nh0-docker)
+# The wrapper reads this same file: image/container names, published bind
+# address and container limits. Published ports are the haproxy ports below
+# (haproxy_master_socks_port / haproxy_master_proxy_port /
+# haproxy_master_proxy_stat_port), always bound to g4sp4rz1nh0_docker_host_address.
+# Inside the container the wrapper passes HAPROXY_LISTEN_ADDR=0.0.0.0
+# (env override applied by apply_env_overrides in functions/utils.sh) so the
+# published ports reach HAProxy; tor/privoxy keep listening on 127.0.0.1.
+g4sp4rz1nh0_docker_image="g4sp4rz1nh0:latest"
+g4sp4rz1nh0_docker_container="g4sp4rz1nh0"
+# "auto" resolves from the Docker daemon architecture (linux/amd64 or
+# linux/arm64); set an explicit value to override.
+g4sp4rz1nh0_docker_platform="auto"
+# Published bind address for the host-facing proxy ports:
+#   127.0.0.1 = host loopback only (DEFAULT, most restrictive: host tools
+#               reach HTTP 63536 / SOCKS5 63535 via 127.0.0.1)
+#   0.0.0.0   = every host interface (host IP, LAN/VPN, collector containers
+#               via host.docker.internal / docker bridge gateway) — set this
+#               when other tools/containers/hosts must reach it; pair with
+#               nftables/firewall to restrict who can connect;
+#   <ip>      = publish on one interface only (e.g. VPN/Tailscale IP).
+# Env override: G4SP4RZ1NH0_BIND_ADDRESS.
+g4sp4rz1nh0_docker_host_address="127.0.0.1"
+# Address printed in summaries/status and used in the host-side
+# proxychains.conf / collector snippets. Empty = derive from the bind
+# address (wildcard 0.0.0.0 displays as 127.0.0.1). Set it to the host LAN/VPN
+# IP or host.docker.internal so containers/tools on other namespaces can reach
+# the published ports. Env override: G4SP4RZ1NH0_PROXY_ADDRESS.
+g4sp4rz1nh0_docker_proxy_address=""
+# Host-side proxychains.conf written by the wrapper at start / --proxychains:
+# proxychains_file (conf) with line type "http" (master HTTP proxy) or
+# "socks5" (master SOCKSv5 proxy); both endpoints are always published.
+host_proxychains_type="http"
+g4sp4rz1nh0_docker_tmpfs_size="1g"
+g4sp4rz1nh0_docker_nofile="65535"
+# Empty = no memory limit. The VPN is on the host: container egress follows
+# the host default route, so no NET_ADMIN / VPN config is needed in Docker.
+g4sp4rz1nh0_docker_memory=""
+# Seconds the wrapper waits for the summary screen (endpoints + random stats
+# password) before returning to the prompt; tor bootstrap continues in the
+# background (follow with g4sp4rz1nh0-docker --logs).
+g4sp4rz1nh0_docker_startup_timeout="60"
+
+# remote (-r|--remote, handled by g4sp4rz1nh0-docker -r in the same wrapper)
+# Fleet of pre-provisioned VPS nodes. Each node is a Linux host with its VPN
+# configured ON THE HOST (full tunnel, outside the g4sp4rz1nh0 runtime) and
+# runs this same project in LOCAL mode (--local) inside Docker — VPN never
+# enters the tool. `g4sp4rz1nh0-docker -r <args>` syncs this repo to every
+# node over SSH, runs ./g4sp4rz1nh0-docker <args> -l there, opens SSH tunnels
+# to each node's haproxy SOCKS/HTTP ports (published on 127.0.0.1 on the
+# node) and fronts them with a local HAProxy master container running
+# g4sp4rz1nh0 --remote-master. VPS creation + VPN install are done by the
+# support/terraform/ and support/ansible/ directories via `g4sp4rz1nh0-docker --provision`.
+# SSH targets, e.g.: remote_nodes=("admin@vps1.example.com" "admin@vps2.example.com")
+# (put keys/known_hosts/aliases in ~/.ssh/config or remote_ssh_key).
+remote_nodes=()
+remote_ssh_key=""
+remote_repo_dir="/opt/g4sp4rz1nh0"
+# Local ports the SSH tunnels listen on (one per node, starting at the base:
+# node 1 -> 64535/64635, node 2 -> 64536/64636, ...).
+remote_tunnel_socks_base_port="64535"
+remote_tunnel_http_base_port="64635"
+# Host-side state for tunnel pids/logs (removed by g4sp4rz1nh0-docker --shutdown).
+remote_state_dir="/tmp/g4sp4rz1nh0-remote"
+# Local HAProxy master container that fronts the remote nodes.
+remote_master_container="g4sp4rz1nh0-remote-master"
+remote_load_balancing_algorithm="roundrobin"
+# Internal: upstream lists (comma-separated host:port) injected into the
+# --remote-master container by g4sp4rz1nh0-docker -r via env
+# (REMOTE_UPSTREAM_SOCKS / REMOTE_UPSTREAM_HTTP) — defaults empty.
+remote_upstream_socks=""
+remote_upstream_http=""
+
+# provision (terraform + ansible via g4sp4rz1nh0-docker --provision <subcommand>)
+# Terraform (support/terraform/) creates the VPS on Hetzner Cloud (token from the
+# HCLOUD_TOKEN environment variable); Ansible (support/ansible/) prepares each node:
+# Docker + host VPN + optional nftables kill switch. After `--provision apply`
+# copy the printed remote_nodes_hint into remote_nodes above, drop the VPN
+# configs into support/ansible/vpn_configs/, run `--provision configure` and then
+# `g4sp4rz1nh0-docker -r ...`.
+provision_server_name="g4sp4rz1nh0"
+provision_server_count="2"
+provision_hcloud_location="fsn1"
+provision_hcloud_server_type="cx22"
+provision_hcloud_image="debian-12"
+provision_hcloud_ssh_key=""
+# Comma-separated CIDRs allowed to SSH into the VPS (restrict to your IP!).
+provision_allowed_ssh_cidrs="0.0.0.0/0"
+provision_ansible_remote_user="root"
+provision_ansible_playbook="playbook.yml"
+
+# general
+# Continue the run even when not every TOR instance reports Bootstrapped
+# 100% before the countdown ends (yes) or abort and clean up (no).
+release_tor_instance_ready_count="yes"
+
+# countries
+# Comma-separated TOR country codes in the "{CC}" form TOR expects. Each
+# country in entry_countries/exit_countries/accepted_countries must have
+# VALID+GUARD+EXIT+FAST relays (check https://metrics.torproject.org/rs.html):
+#   entry_countries    -> EntryNodes candidates (-re entry and the exit-mode
+#                         EntryNodes list)
+#   exit_countries     -> ExitNodes candidates (-re exit and the entry-mode
+#                         ExitNodes list)
+#   accepted_countries -> -re speed / -re none pool and the default random
+#                         pool (keep it to countries with both guard + exit)
+#   blacklist_countries -> ExcludeNodes (all positions; never overlap the lists
+#                         above)
+# Shipped lists are the Splitter 0.2.4 verified guard+exit set. Refresh with:
+#   curl -k "https://onionoo.torproject.org/details?search=flag:Exit%20flag:valid%20running:true%20flag:guard" | ...
+# my_country_list is either "RANDOM" (pick countries_count random countries
+# from the mode's country list) or an explicit comma-separated list of "{CC}".
+entry_countries="{US},{DE},{LU},{NL},{AT},{SE},{RO},{CH},{FR},{PL},{NO},{GB},{UA},{MD},{DK},{FI},{IS},{CA},{HR},{LV},{BG}"
+exit_countries="{US},{DE},{LU},{NL},{AT},{SE},{RO},{CH},{FR},{PL},{NO},{GB},{UA},{MD},{DK},{FI},{IS},{CA},{HR},{LV},{BG}"
+accepted_countries="{US},{DE},{LU},{NL},{AT},{SE},{RO},{CH},{FR},{PL},{NO},{GB},{UA},{MD},{DK},{FI},{IS},{CA},{HR},{LV},{BG}"
+blacklist_countries="{IM},{PH},{MU},{KH},{SA},{AE},{MN},{AZ},{GH},{VN},{EC},{KE},{AR},{MT},{KG},{EG},{VE},{GE},{ID},{KR},{NG},{MK},{PK},{TW},{TH},{RS},{KZ},{EU},{SI},{LY},{CL},{TR},{IN},{SK},{BA},{BR},{MC},{AL},{RU},{MY},{ZA},{KN},{JP},{IT},{IE},{CR},{HK},{EE},{NZ},{IL},{GR},{DZ},{AM},{BD},{BY},{MO},{CO},{CI},{CY},{SV},{ET},{GA},{GT},{HN},{IR},{KW},{LB},{MQ},{MR},{MX},{MA},{MZ},{QA},{SN},{TN},{UY},{YE},{DO},{LR},{PY}"
+my_country_list="RANDOM"
+# Country rotation (-p|--paranoid): each TOR instance gets its own random
+# lifetime between these two values (seconds); one instance is rotated at a
+# time (no mass country switch). Disabled unless my_country_list is "RANDOM",
+# there are more than 5 countries in use and mode is not "none".
+keep_same_country_for_at_least="170"
+change_country_interval="200"
+
+# haproxy
+haproxy_path="$(command -v haproxy)"
+haproxy_listen_addr="127.0.0.1"
+haproxy_master_socks_port="63535"
+haproxy_master_proxy_port="63536"
+haproxy_master_proxy_stat_port="63537"
+haproxy_master_proxy_stat_uri="/g4sp4rz1nh0_tor_status"
+# Health-check target used against each PRIVOXY_INSTANCE (layer7). The Host
+# header is derived from this URL by the HAProxy template.
+haproxy_health_check_url="https://www.google.com/"
+haproxy_health_check_max_fail="1"
+# HTTP (privoxy) check verifies an actual page fetch through TOR, so rise 3
+# at 12s avoids flapping on a single slow exit.
+haproxy_health_check_interval_http="12s"
+haproxy_health_check_min_success_http="3"
+# SOCKS backend check is layer4 (TOR binds SocksPort before bootstrap): the
+# higher rise (~20s at 2s) keeps a freshly restarted instance out of the farm
+# while it bootstraps, without slowing down DOWN detection (fall 1).
+haproxy_health_check_interval_socks="2s"
+haproxy_health_check_min_success_socks="10"
+# Client timeout for the HAProxy frontends (seconds). Bounded so a stuck
+# client/retry loop cannot hold connections for hours.
+haproxy_master_client_timeout="60"
+
+# privoxy
+# One privoxy per TOR instance (HTTP -> TOR SOCKS5). Privoxy's
+# keep-alive/default/socket timeouts are derived from
+# tor_circuit_stream_timeout + minimum_timeout when the template is rendered.
+privoxy_path="$(command -v privoxy)"
+privoxy_file="${privoxy_dir_temp_files}/privoxy"
+privoxy_listen_addr="127.0.0.1"
+privoxy_start_port="6999"
+
+# dns load balancing (dnsdist) — DNS leak protection / distribution
+# dnsdist listens on dns_lb_listen_addr:dns_lb_port and load-balances every
+# DNS query across ALL TOR instances' DNSPort (one per instance, allocated
+# from start_dns_port). Inside the container the wrapper sets
+# DNS_LB_LISTEN_ADDR=0.0.0.0 and publishes the port on
+# g4sp4rz1nh0_docker_host_address; local runs bind 127.0.0.1 only.
+dns_lb_enabled="yes"
+dns_lb_path="$(command -v dnsdist)"
+dns_lb_listen_addr="127.0.0.1"
+# Container-internal dnsdist listen port.
+dns_lb_port="5353"
+# Host-side published port (container dns_lb_port -> host dns_lb_host_port).
+# 15353 avoids the host mDNS/avahi socket already bound to UDP 5353 on
+# macOS/Linux; set 53 if you want a privileged resolver port (needs root).
+dns_lb_host_port="15353"
+# Overridden by the wrapper env DNS_LB_ADVERTISE_PORT inside the container so
+# summaries show the host-published port (empty = dns_lb_port).
+dns_lb_advertise_port=""
+dns_lb_policy="leastOutstanding"
+dns_lb_timeout="4"
+dns_lb_qps_extra="20"
+dns_lb_check_interval="2"
+dns_lb_cfg="${g4sp4rz1nh0_dir_temp_files}/dnsdist.conf"
+start_dns_port="5299"
+# Client helper file generated from the master HTTP port (proxychains-ng).
+# The runtime copy under g4sp4rz1nh0_dir_temp_files is always written; this
+# path is also updated when HOME is writable (local runs; skipped in the
+# read-only container).
+proxychains_file="${HOME}/.proxychains/proxychains.conf"
+
+# tor
+tor_path="$(command -v tor)"
+tor_listen_addr="127.0.0.1"
+start_socks_port="4999"
+start_control_port="5999"
+# Optional HTTPTunnelPort per TOR instance (HTTP proxy straight to TOR without
+# privoxy; localhost only, allocated from start_http_tunnel_port but disabled
+# by default).
+tor_http_tunnel_enabled="no"
+start_http_tunnel_port="5199"
+# Cache each TOR instance DataDirectory by country before the watchdog wipes
+# it (cached consensus/descriptors); rotating back to a used country restores
+# the cache for a faster bootstrap.
+tor_country_datadir_cache="yes"
+# Periodic status snapshot interval in seconds (0 disables; also available on
+# demand via g4sp4rz1nh0 --status).
+status_show_interval="215"
+minimum_timeout="15"
+retries="10"
+max_concurrent_request="20"
+tor_logdir="${tor_dir_temp_files}"
+tor_logname="tor_log_"
+tor_browser_user_agent="Mozilla/5.0 (Windows NT 10.0; rv:128.0) Gecko/20100101 Firefox/128.0"
+# Rewrite/del plaintext-HTTP request headers on the master HTTP frontend so
+# they resemble a Tor Browser request (HTTPS CONNECT tunnels are untouched).
+haproxy_spoof_tor_browser_headers="yes"
+# RFC1918/loopback/CPE/link-local/reserved ranges that must bypass the proxy
+# (exported as no_proxy by configure_shell_proxy; matches Splitter's list).
+tor_do_not_proxy="127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,0.0.0.0/8,100.64.0.0/10,169.254.0.0/16,192.0.0.0/24,192.0.2.0/24,192.88.99.0/24,198.18.0.0/15,198.51.100.0/24,203.0.113.0/24,224.0.0.0/4,240.0.0.0/4,255.255.255.255/32"
+# Disabled by default: rewriting response headers masks the target's real
+# headers (bad for black-box pentest findings). Set "yes" for extra hardening.
+include_security_headers_in_http_response="no"
+# Optional upstream HTTP proxy for TOR's own OR connections (HTTPSProxy):
+# host:port (or host for port 443) and optional Basic auth user:pass.
+# Used to chain TOR egress through another proxy/VPS layer (layered SPLITTER
+# NETWORK). Empty = disabled.
+tor_https_proxy=""
+tor_https_proxy_auth=""
+
+# tor tuning (torrc directives) — defaults tuned for OPSEC + SPEED.
+# Rationale for each group is documented in README.md ("TOR opsec + speed
+# defaults"); summary:
+#   - circuit lifecycle: NewCircuitPeriod 30 + MaxCircuitDirtiness 60
+#     (jittered 30..60 per instance in the template) = streams never reuse a
+#     circuit older than ~1 min while fresh circuits keep coming; lower
+#     dirtiness (15) = more rotation, higher (600, Tor default) = less noise.
+#     CircuitsAvailableTimeout 120 (randomized 120..240) keeps one idle
+#     pre-built circuit ready so new streams don't wait for a build.
+#   - adaptive timeouts (fail fast on slow circuits = speed):
+#     CircuitBuildTimeout 60 + LearnCircuitBuildTimeout 1 lets Tor tune the
+#     build timeout to the fastest circuits it sees; CircuitStreamTimeout 20
+#     detaches stuck streams sooner; SocksTimeout is derived as
+#     circuit_stream_timeout + minimum_timeout (= 35s).
+#   - padding (opsec): ConnectionPadding auto (negotiated with the guard) and
+#     ReducedConnectionPadding 0 = full padding. Only set ConnectionPadding 0
+#     / ReducedConnectionPadding 1 when raw throughput beats traffic-analysis
+#     resistance for your use case.
+#   - guards/countries: UseEntryGuards 1 + NumEntryGuards 0 (Tor consensus
+#     decides the guard count — modern guard design); GeoIPExcludeUnknown 1
+#     and StrictNodes (template: 1, or 0 in speed mode). RejectPlaintextPorts
+#     stays empty on purpose: black-box pentest targets commonly listen on
+#     plaintext ports (80, ...).
+#   - DNS-leak protection: SafeSocks 1 + TestSocks 1,
+#     ClientRejectInternalAddresses 1, AllowNonRFC953Hostnames 0.
+#   - concurrency/throughput: MaxClientCircuitsPending 1024,
+#     ConfluxClientUX latency (Tor >= 0.4.8; empty = Tor default "throughput"
+#     / omit on older Tor). OptimisticData is always enabled in modern TOR
+#     (the directive is obsolete there, so it is not emitted). Template fixes
+#     IPv4-only client (ClientUseIPv4 1 / ClientUseIPv6 0).
+tor_reject_plaintext_ports=""
+tor_warn_plaintext_ports="21,23,25,80,109,110,143"
+tor_circuit_build_timeout="60"
+tor_circuits_available_timeout="120"
+tor_learn_circuit_build_timeout="1"
+tor_circuit_stream_timeout="20"
+tor_client_only="0"
+tor_connection_padding="auto"
+tor_reduced_connection_padding="0"
+tor_geoip_exclude_unknown="1"
+tor_fascist_firewall="0"
+tor_firewall_ports="80, 443"
+tor_new_circuit_period="30"
+tor_max_circuit_dirtiness="60"
+tor_max_client_circuits_pending="1024"
+tor_use_entry_guards="1"
+tor_num_entry_guards="0"
+tor_safe_socks="1"
+tor_test_socks="1"
+tor_allow_nonrfc953_hostnames="0"
+tor_client_reject_internal_addresses="1"
+tor_download_extra_info="0"
+tor_automap_hosts_suffixes=".exit,.onion"
+tor_conflux_client_ux="latency"

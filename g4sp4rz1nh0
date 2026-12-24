@@ -32,13 +32,17 @@ unset _arg
 reset_vars
 
 # Configuration lives in one file: conf.d/g4sp4rz1nh0.conf (runtime paths,
-# defaults, docker, haproxy, privoxy, tor and countries). It defines
-# ${red}/${yellow}/${reset} used by every error message below.
+# defaults, docker, haproxy, privoxy, tor and countries). Preflight check
+# lists missing config files in conf.d and how to copy them from
+# support/templates before sourcing (check_config_files in functions/utils.sh).
+if ! check_config_files "${g4sp4rz1nh0_path}"; then
+    exit 1
+fi
+
 _cfg_file="${g4sp4rz1nh0_path}/conf.d/g4sp4rz1nh0.conf"
 if [ -s "${_cfg_file}" ]; then
     source "${_cfg_file}"
 else
-    [[ "${_internal_mode}" == "no" ]] && banner
     echo -e "Please ${red}make sure${reset} you have the ${yellow}${_cfg_file}${reset} file."
     echo -e "${yellow}You need this file to run g4sp4rz1nh0${reset}!\n"
     exit 1

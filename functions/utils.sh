@@ -46,6 +46,46 @@ reset_vars(){
     unset next_port_available tor_expect_control_port
 }
 
+# check_config_files <repo_path> — preflight check for the required
+# configuration files inside conf.d/. When one is missing, prints an alert
+# listing every missing file, the support/templates/*.example template that
+# fills it and the exact cp command to copy it into conf.d before running.
+# Returns 1 when something is missing (callers exit), 0 otherwise.
+check_config_files(){
+    local repo_path="$1"
+    local red_f="\033[31m" yellow_f="\033[33m" reset_f="\033[0m"
+    local required_files required_templates missing
+    local i name dest template
+    required_files=( "g4sp4rz1nh0.conf" )
+    required_templates=( "g4sp4rz1nh0.conf.example" )
+    missing=()
+    for ((i = 0; i < ${#required_files[@]}; i++)); do
+        name="${required_files[$i]}"
+        dest="${repo_path}/conf.d/${name}"
+        [[ -s "${dest}" ]] || missing+=("${name}" "${required_templates[$i]}")
+    done
+    if [[ "${#missing[@]}" -eq 0 ]]; then
+        return 0
+    fi
+    echo -e "${yellow_f}$(date +"%d/%m/%Y %H:%M")${reset_f} ${red_f}>>${reset_f} ${red_f}Missing configuration file(s) in conf.d — g4sp4rz1nh0 cannot run without them:${reset_f}"
+    for ((i = 0; i < ${#missing[@]}; i += 2)); do
+        name="${missing[$i]}"
+        template="${missing[$((i + 1))]}"
+        echo -e "    - ${yellow_f}conf.d/${name}${reset_f} (template: support/templates/${template})"
+        if [[ -s "${repo_path}/support/templates/${template}" ]]; then
+            echo -e "        cp \"${repo_path}/support/templates/${template}\" \"${repo_path}/conf.d/${name}\""
+        else
+            echo -e "        ${red_f}template support/templates/${template} also missing${reset_f}"
+        fi
+    done
+    echo -e "  Reference config templates available in support/templates:"
+    for template in torrc.example haproxy.cfg.example privoxy.conf.example dnsdist.conf.example proxychains.conf.example; do
+        [[ -f "${repo_path}/support/templates/${template}" ]] && echo -e "    - support/templates/${template}"
+    done
+    echo -e "  Copy the needed configuration file(s) into conf.d and rerun.\n"
+    return 1
+}
+
 # g4sp4rz1nh0_advertise_address — reachable IP:host to print/use in client
 # configs for the published proxy endpoints. Explicit
 # g4sp4rz1nh0_docker_proxy_address wins; otherwise the bind address, except

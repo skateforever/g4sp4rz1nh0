@@ -10,6 +10,7 @@
 # support/ is excluded from the Docker image via .dockerignore.
 #
 # Files:
+#   g4sp4rz1nh0.conf.example        master input config copy (cp to conf.d/g4sp4rz1nh0.conf)
 #   torrc.example                   per-instance TOR config (tor/tor<N>/tor_<N>.cfg)
 #   haproxy.cfg.example             master HAProxy config (haproxy/g4sp4rz1nh0_tor_master_proxy.cfg)
 #   privoxy.conf.example            per-instance Privoxy config (privoxy/privoxy_<N>.cfg)

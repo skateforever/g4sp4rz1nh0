@@ -15,15 +15,21 @@
 # The VPN stays on the HOST: containers egress through the host default route.
 
 g4sp4rz1nh0_path="$(cd "$(dirname "$0")" && pwd)"
-_conf_file="${g4sp4rz1nh0_path}/conf.d/g4sp4rz1nh0.conf"
+[[ -s "${g4sp4rz1nh0_path}/functions/utils.sh" ]] && source "${g4sp4rz1nh0_path}/functions/utils.sh"
+[[ -s "${g4sp4rz1nh0_path}/functions/message.sh" ]] && source "${g4sp4rz1nh0_path}/functions/message.sh"
 
+# Preflight: required config files under conf.d (alerts with the template
+# copy command when something is missing).
+if ! check_config_files "${g4sp4rz1nh0_path}"; then
+    exit 1
+fi
+
+_conf_file="${g4sp4rz1nh0_path}/conf.d/g4sp4rz1nh0.conf"
 if [ ! -s "${_conf_file}" ]; then
     echo "g4sp4rz1nh0-docker: ${_conf_file} not found." >&2
     exit 1
 fi
 source "${_conf_file}"
-[[ -s "${g4sp4rz1nh0_path}/functions/utils.sh" ]] && source "${g4sp4rz1nh0_path}/functions/utils.sh"
-[[ -s "${g4sp4rz1nh0_path}/functions/message.sh" ]] && source "${g4sp4rz1nh0_path}/functions/message.sh"
 unset _conf_file
 
 # env overrides (same precedence pattern as collector): allows the remote
