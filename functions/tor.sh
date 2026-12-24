@@ -20,6 +20,7 @@ init_tor_runtime_vars(){
     tor_current_socks_port="${start_socks_port}"
     tor_current_control_port="${start_control_port}"
     tor_current_dns_port="${start_dns_port}"
+    tor_current_http_tunnel_port="${start_http_tunnel_port}"
     : > "${tor_instances_running_list}"
 }
 
@@ -158,6 +159,14 @@ start_tor_instances(){
             add_dnsdist_server "${tor_current_dns_port}" "${tor_current_instance}" || exit 1
         else
             tor_current_dns_port=""
+        fi
+
+        if [[ "${tor_http_tunnel_enabled}" == "yes" ]]; then
+            tor_current_http_tunnel_port=$((tor_current_http_tunnel_port + 1))
+            check_port_available "${tor_current_http_tunnel_port}"
+            tor_current_http_tunnel_port="${next_port_available}"
+        else
+            tor_current_http_tunnel_port=""
         fi
 
         mkdir -p "${tor_dir_temp_files}/tor${tor_current_instance}" 2>/dev/null

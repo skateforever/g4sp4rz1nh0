@@ -80,6 +80,31 @@ Browser/tool entry points (defaults, conf.d/g4sp4rz1nh0.conf): SOCKS
 `http://127.0.0.1:63537/g4sp4rz1nh0_tor_status`, DNS load balancer
 `127.0.0.1:5353` (UDP/TCP, dnsdist; see below).
 
+# P2 runtime hardening
+
+- Country DataDirectory cache: `tor_country_datadir_cache="yes"` makes the
+  `-p` watchdog save each instance's TOR DataDirectory under
+  `/tmp/g4sp4rz1nh0/tor/.country_cache/<CC>` before wiping it (config/pid/
+  expect/logs/lock/state removed) and restore it when an instance rotates
+  back to a used country, speeding up bootstrap. Guard/circuit state is not
+  shared.
+- Optional HTTPTunnelPort: `tor_http_tunnel_enabled="yes"` allocates one
+  `HTTPTunnelPort` per TOR instance (5199+, localhost only) — HTTP proxy
+  straight to TOR without privoxy. Disabled by default.
+- Periodic status: `status_show_interval` (default 215s; 0 disables) starts
+  an internal `--status-loop` helper printing endpoints, stats credentials
+  and instances/countries (visible in docker logs via
+  `g4sp4rz1nh0-docker --logs`). On demand: `./g4sp4rz1nh0 --status`.
+- Header controls: `haproxy_spoof_tor_browser_headers="yes"` rewrites plain
+  HTTP request headers to the configured `tor_browser_user_agent` (HTTPS
+  CONNECT tunnels untouched); `include_security_headers_in_http_response`
+  defaults to `no` (rewriting response headers masks the target's real
+  headers during black-box pentests; set `yes` for extra hardening).
+- Non-root container: the image runs as user `g4sp4rz1nh0` (uid 1000); the
+  wrapper mounts `/tmp` tmpfs with `mode=1777` so the runtime tree under
+  `/tmp/g4sp4rz1nh0` is writable. Writes to `$HOME` (proxychains/shell proxy)
+  are skipped gracefully in the read-only container.
+
 # Client helpers (P1)
 
 - DNS load balancing (dnsdist): `dns_lb_enabled="yes"` starts dnsdist on

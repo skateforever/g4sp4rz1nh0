@@ -104,6 +104,10 @@ EOF
     if [[ "${dns_lb_enabled}" == "yes" && -n "${tor_current_dns_port}" ]]; then
         echo "DNSPort ${tor_listen_addr}:${tor_current_dns_port}"
     fi
+    # Optional HTTPTunnelPort per instance (direct HTTP proxy to TOR).
+    if [[ "${tor_http_tunnel_enabled}" == "yes" && -n "${tor_current_http_tunnel_port}" ]]; then
+        echo "HTTPTunnelPort ${tor_listen_addr}:${tor_current_http_tunnel_port}"
+    fi
     # Optional upstream proxy for TOR OR connections (layered VPS/proxy chain).
     if [[ -n "${tor_https_proxy}" ]]; then
         echo "HTTPSProxy ${tor_https_proxy}"

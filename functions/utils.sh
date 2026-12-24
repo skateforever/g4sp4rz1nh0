@@ -35,7 +35,7 @@ reset_vars(){
     unset instances_per_country instances_check
     unset relay_enforcing_mode relay_enforcing_check
     unset infra_check kill_check watchdog_check renew_circuits_check
-    unset shutdown_check hold_check args_count
+    unset shutdown_check hold_check args_count status_check status_loop_check
     unset remote_master_check
     unset load_balancing_algorithm haproxy_http_reuse
     unset my_country_list

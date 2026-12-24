@@ -27,7 +27,9 @@ COPY conf.d/ /opt/g4sp4rz1nh0/conf.d/
 COPY functions/ /opt/g4sp4rz1nh0/functions/
 COPY sources/ /opt/g4sp4rz1nh0/sources/
 
-RUN chmod +x /opt/g4sp4rz1nh0/g4sp4rz1nh0
+RUN chmod +x /opt/g4sp4rz1nh0/g4sp4rz1nh0 \
+ && useradd --create-home --uid 1000 --shell /usr/sbin/nologin g4sp4rz1nh0
+USER g4sp4rz1nh0
 
 # bash prefix: g4sp4rz1nh0-docker bind-mounts the repo over /opt/g4sp4rz1nh0
 # (read-only) so conf.d/functions/sources changes don't need a rebuild, and

@@ -168,7 +168,7 @@ start_container(){
         --platform "${platform}"
         --init
         --read-only
-        --tmpfs "/tmp:rw,size=${g4sp4rz1nh0_docker_tmpfs_size}"
+        --tmpfs "/tmp:rw,size=${g4sp4rz1nh0_docker_tmpfs_size},mode=1777"
         --ulimit "nofile=${g4sp4rz1nh0_docker_nofile}:${g4sp4rz1nh0_docker_nofile}"
         --cap-drop ALL
         --security-opt no-new-privileges
@@ -388,7 +388,7 @@ remote_up(){
         --platform "${platform}"
         --init
         --read-only
-        --tmpfs "/tmp:rw,size=${g4sp4rz1nh0_docker_tmpfs_size}"
+        --tmpfs "/tmp:rw,size=${g4sp4rz1nh0_docker_tmpfs_size},mode=1777"
         --ulimit "nofile=${g4sp4rz1nh0_docker_nofile}:${g4sp4rz1nh0_docker_nofile}"
         --cap-drop ALL
         --security-opt no-new-privileges

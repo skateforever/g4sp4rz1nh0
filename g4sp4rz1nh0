@@ -23,7 +23,7 @@ g4sp4rz1nh0_path="$(cd "$(dirname "$0")" && pwd)"
 _internal_mode="no"
 for _arg in "$@"; do
     case "${_arg}" in
-        --country-rotation|--renew-circuits) _internal_mode="yes" ;;
+        --country-rotation|--renew-circuits|--status-loop) _internal_mode="yes" ;;
     esac
 done
 [[ "${_internal_mode}" == "no" ]] && banner
@@ -89,6 +89,16 @@ fi
 
 if [[ "${watchdog_check}" == "yes" ]]; then
     run_country_rotation_watchdog
+    exit 0
+fi
+
+if [[ "${status_check}" == "yes" ]]; then
+    show_runtime_status
+    exit $?
+fi
+
+if [[ "${status_loop_check}" == "yes" ]]; then
+    run_status_loop
     exit 0
 fi
 

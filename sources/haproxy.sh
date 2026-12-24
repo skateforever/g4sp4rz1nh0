@@ -50,6 +50,16 @@ frontend MASTER_PROXY
     default_backend PRIVOXY_INSTANCES
     mode http
 $(haproxy_security_headers_body)
+$(haproxy_spoof_tor_browser_headers_body)
+EOF
+}
+
+# haproxy_spoof_tor_browser_headers_body — optional plaintext-HTTP request
+# header rewrite to look like a Tor Browser request
+# (haproxy_spoof_tor_browser_headers="yes").
+haproxy_spoof_tor_browser_headers_body(){
+    [[ "${haproxy_spoof_tor_browser_headers}" == "yes" ]] || return 0
+cat <<EOF
     ###################### HTTP HEADER TOR BROWNSER SPOOFING FOR HTTP SITES ######################
     #                                                                                            #
     #            Rewrite the http header to looks like a normal TOR BRONSER Header.              #

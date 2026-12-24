@@ -12,6 +12,50 @@
 #                                                           #
 #############################################################
 
+# show_runtime_status — status snapshot (on demand via --status and from the
+# periodic --status-loop helper): endpoints, stats credentials and the current
+# TOR instances/countries from the runtime state files.
+show_runtime_status(){
+    local advertise_addr="${g4sp4rz1nh0_docker_host_address:-${haproxy_listen_addr}}"
+    local enforce_mode="${relay_enforcing_mode}"
+    [[ -z "${enforce_mode}" && -s "${tor_relay_enforcing_mode_file}" ]] && enforce_mode="$(cat "${tor_relay_enforcing_mode_file}" 2>/dev/null)"
+    if [[ ! -s "${tor_instances_running_list}" ]]; then
+        message_error "No running g4sp4rz1nh0 state found under ${g4sp4rz1nh0_dir_temp_files}."
+        return 1
+    fi
+    echo "------------------------------------------------------------"
+    echo "------------------ g4sp4rz1nh0 status ----------------------"
+    date
+    echo "HTTP proxy     : http://${advertise_addr}:${haproxy_master_proxy_port}"
+    echo "SOCKS proxy    : socks5://${advertise_addr}:${haproxy_master_socks_port}"
+    echo "Stats URL      : http://${advertise_addr}:${haproxy_master_proxy_stat_port}${haproxy_master_proxy_stat_uri}"
+    if [[ -s "${g4sp4rz1nh0_control_password_file}" ]]; then
+        echo "User ID        : ${user_id}"
+        echo "Random Password: $(cat "${g4sp4rz1nh0_control_password_file}" 2>/dev/null)"
+    fi
+    if [[ "${dns_lb_enabled}" == "yes" ]]; then
+        echo "DNS LB         : ${advertise_addr}:${dns_lb_port} (udp/tcp)"
+    fi
+    echo "TOR enforce    : ${enforce_mode:-unknown}"
+    echo "------------------------------------------------------------"
+    echo "Instance,country,pid,config (state file lines):"
+    cat "${tor_instances_running_list}" 2>/dev/null
+    echo "Current countries: $(grep -v '^$' "${tor_current_country_list}" 2>/dev/null | tr '\n' ' ')"
+    echo "------------------------------------------------------------"
+}
+
+# run_status_loop — internal mode (--status-loop) started by the run when
+# status_show_interval > 0; prints the runtime status snapshot periodically
+# (the container wrapper merges it into docker logs).
+run_status_loop(){
+    local interval="${status_show_interval:-0}"
+    [[ "${interval}" =~ ^[0-9]+$ && "${interval}" -gt 0 ]] || return 0
+    while :; do
+        sleep "${interval}"
+        show_runtime_status
+    done
+}
+
 # stop_g4sp4rz1nh0 — kills only what THIS runtime tree launched: every
 # component runs with a config/pidfile path under g4sp4rz1nh0_dir_temp_files
 # (tor -f, privoxy --pidfile, haproxy -f/-p) and the two background helper
@@ -24,7 +68,8 @@ stop_g4sp4rz1nh0(){
         pkill -9 -f "${g4sp4rz1nh0_dir_temp_files}" 2>/dev/null
     fi
     for helper_pid in $(pgrep -f "${g4sp4rz1nh0_path}/g4sp4rz1nh0 --country-rotation" 2>/dev/null) \
-                       $(pgrep -f "${g4sp4rz1nh0_path}/g4sp4rz1nh0 --renew-circuits" 2>/dev/null); do
+                       $(pgrep -f "${g4sp4rz1nh0_path}/g4sp4rz1nh0 --renew-circuits" 2>/dev/null) \
+                       $(pgrep -f "${g4sp4rz1nh0_path}/g4sp4rz1nh0 --status-loop" 2>/dev/null); do
         [[ -n "${helper_pid}" ]] && kill -9 "${helper_pid}" 2>/dev/null
     done
     rm -rf "${g4sp4rz1nh0_dir_temp_files}" > /dev/null 2>&1
@@ -107,6 +152,7 @@ run_g4sp4rz1nh0(){
     create_directory_structure
     prepare_runtime_secrets
     init_tor_runtime_vars
+    printf '%s\n' "${relay_enforcing_mode}" > "${tor_relay_enforcing_mode_file}"
 
     # Creating the initial haproxy + dnsdist service configurations
     create_haproxy_config
@@ -152,6 +198,12 @@ run_g4sp4rz1nh0(){
     # Show the status screen while loading the TOR INSTANCES
     show_g4sp4rz1nh0_summary
     wait_tor_instances_ready
+
+    # Periodic runtime status in the background (docker logs / console).
+    if [[ "${status_show_interval}" =~ ^[0-9]+$ ]] && [[ "${status_show_interval}" -gt 0 ]]; then
+        /bin/bash "${g4sp4rz1nh0_path}/g4sp4rz1nh0" --status-loop &
+        disown 2>/dev/null
+    fi
 
     # Start the background mode that changes the COUNTRY on the fly...
     if [[ "${change_country_onthefly}" == "yes" ]]; then

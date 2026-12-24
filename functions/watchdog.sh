@@ -124,6 +124,49 @@ rotate_instance_country(){
     return 0
 }
 
+# tor_country_cache_key <country> — "{US}" -> "US" (safe cache dir name).
+tor_country_cache_key(){
+    printf '%s' "$1" | tr -d '{}' | tr -c 'A-Za-z0-9_' '_'
+}
+
+# save_tor_country_datadir_cache <country> <instance_dir> — keeps the TOR
+# DataDirectory content (cached consensus/descriptors) for <country> before
+# the instance dir is wiped. Instance config/pid/expect/logs and lock/state
+# are removed so no old guard/circuit state is reused.
+save_tor_country_datadir_cache(){
+    [[ "${tor_country_datadir_cache}" == "yes" ]] || return 0
+    local country="$1" source_dir="$2" key cache_root cache_dir tmp
+    [[ -d "${source_dir}" ]] || return 0
+    key="$(tor_country_cache_key "${country}")"
+    [[ -n "${key}" ]] || return 0
+    cache_root="${tor_dir_temp_files}/.country_cache"
+    cache_dir="${cache_root}/${key}"
+    tmp="${cache_root}/.${key}.tmp.$$"
+    mkdir -p "${cache_root}" 2>/dev/null || return 0
+    rm -rf "${tmp}" 2>/dev/null
+    if ! cp -R "${source_dir}" "${tmp}" 2>/dev/null; then
+        rm -rf "${tmp}" 2>/dev/null
+        return 0
+    fi
+    rm -f "${tmp}/lock" "${tmp}/state" "${tmp}/tor_expect.exp" 2>/dev/null
+    rm -f "${tmp}"/tor_*.cfg "${tmp}"/tor*.pid "${tmp}"/tor_log_*.log 2>/dev/null
+    rm -rf "${cache_dir}" 2>/dev/null
+    mv "${tmp}" "${cache_dir}" 2>/dev/null || { rm -rf "${tmp}" 2>/dev/null; return 0; }
+    return 0
+}
+
+# restore_tor_country_datadir_cache <country> <instance_dir> — restores a
+# cached DataDirectory when rotating back to a previously used country.
+restore_tor_country_datadir_cache(){
+    [[ "${tor_country_datadir_cache}" == "yes" ]] || return 1
+    local country="$1" target_dir="$2" key cache_dir
+    key="$(tor_country_cache_key "${country}")"
+    cache_dir="${tor_dir_temp_files}/.country_cache/${key}"
+    [[ -n "${key}" && -d "${cache_dir}" ]] || return 1
+    cp -R "${cache_dir}/." "${target_dir}/" 2>/dev/null || return 1
+    return 0
+}
+
 # restart_tor_instance_with_country <instance> <country>
 restart_tor_instance_with_country(){
     local instance="$1" country="$2"
@@ -133,7 +176,7 @@ restart_tor_instance_with_country(){
     # Rendered config lives outside instance_dir: the directory is wiped
     # (kill + rm -rf) before the new torrc is moved into place.
     local tmp_cfg="${tor_dir_temp_files}/.tor_${instance}.cfg.tmp"
-    local pid control_port new_pid tries
+    local pid control_port new_pid tries old_country
 
     pid="$(cat "${pidfile}" 2>/dev/null)"
     if [[ -z "${pid}" || ! -f "${cfg_file}" ]]; then
@@ -146,11 +189,18 @@ restart_tor_instance_with_country(){
     grep -Ev '^(EntryNodes|ExitNodes|ExcludeNodes) ' "${cfg_file}" > "${tmp_cfg}" || return 1
     tor_relay_lines "${country}" >> "${tmp_cfg}" || return 1
 
-    # Kill the target instance process.
+    # Kill the target instance process, cache its DataDirectory under the old
+    # country (when enabled), then rebuild the instance directory and restore
+    # the cache for the destination country if one exists.
+    old_country="$(awk -F',' -v i="${instance}" '$2 == i {print $3}' "${tor_instances_running_list}" 2>/dev/null)"
     kill -9 "${pid}" 2>/dev/null
+    save_tor_country_datadir_cache "${old_country}" "${instance_dir}"
     rm -rf "${instance_dir}"
     mkdir -p "${instance_dir}" || return 1
     mv "${tmp_cfg}" "${cfg_file}"
+    if restore_tor_country_datadir_cache "${country}" "${instance_dir}"; then
+        message_info "Restored cached DataDirectory for (${country}) on TOR instance ${instance}."
+    fi
     [[ -n "${user_id}" ]] && chown -R "${user_id}" "${instance_dir}" 2>/dev/null
     chmod -R 700 "${instance_dir}"
 

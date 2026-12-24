@@ -17,7 +17,7 @@
 g4sp4rz1nh0_options=()
 g4sp4rz1nh0_options+=(-c --countries -i --instances -k --kill -l --local -p --paranoid -r --remote -re --relay-enforcing)
 g4sp4rz1nh0_options+=(-sd --shutdown)
-g4sp4rz1nh0_options+=(--hold --remote-master --country-rotation --renew-circuits)
+g4sp4rz1nh0_options+=(--hold --remote-master --country-rotation --renew-circuits --status --status-loop)
 g4sp4rz1nh0_relay_enforcing_modes=(entry exit speed none)
 g4sp4rz1nh0_infra_types=(local remote)
 
@@ -156,6 +156,14 @@ menu(){
                 ;;
             --renew-circuits)
                 renew_circuits_check="yes"
+                shift
+                ;;
+            --status)
+                status_check="yes"
+                shift
+                ;;
+            --status-loop)
+                status_loop_check="yes"
                 shift
                 ;;
             *)

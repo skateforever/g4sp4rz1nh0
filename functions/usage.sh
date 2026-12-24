@@ -32,6 +32,7 @@ g4sp4rz1nh0_usage_body(){
     echo -e "\t-re|--relay-enforcing   : Defines the (R)ELAY (E)NFORCING approach. [${red}needed${reset}]"
     echo -e "\t-sd|--shutdown          : Tears down everything this execution launched (TOR, Privoxy, HAProxy,"
     echo -e "\t\t\t  helper modes) and removes ${g4sp4rz1nh0_dir_temp_files}. ${red}Must be used alone${reset}."
+    echo -e "\t--status                : Print a runtime status snapshot (endpoints, stats credentials, instances/countries)."
     echo ""
     echo "                           Ps: To setup the list of countries you must edit the configuration"
     echo "                           file. This options will control how the script will manipulate the"
