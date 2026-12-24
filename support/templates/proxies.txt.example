@@ -8,8 +8,10 @@
 #   socks5://user:pass@host:port
 #   host:port                       (bare -> treated as http://host:port)
 #
-# You can also add plain-text list URLs or local files to
-# external_proxy_sources=() in conf.d/g4sp4rz1nh0_external_proxies.conf.
+# Remote proxy-list sites are configured in external_proxy_sources=() in
+# conf.d/g4sp4rz1nh0_external_proxies.conf (the shipped conf already lists
+# public list endpoints; add/replace/clear them there). This file remains the
+# optional local candidate list (copied manually to support/proxies/proxies.txt).
 #
 # Every candidate is really probed through curl against
 # external_proxy_validation_url by --validate-proxies / on start (external and

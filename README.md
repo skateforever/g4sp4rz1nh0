@@ -163,11 +163,19 @@ cp support/templates/proxies.txt.example support/proxies/proxies.txt   # manual 
 ./g4sp4rz1nh0-docker -pm external -pl /path/to/custom-list.txt -l       # override candidate file
 ```
 
-- Candidates: `external_proxies_file` (default
-  `support/proxies/proxies.txt`) plus optional `external_proxy_sources=()`
-  entries (http(s) URLs fetched with curl and/or local files; same line
-  format). `-pl|--proxy-list <file>` overrides `external_proxies_file`.
-  `support/proxies/` is gitignored because lists may contain credentials.
+- Candidates: `external_proxies_file` (default local file
+  `support/proxies/proxies.txt`) plus `external_proxy_sources=()` — the list of
+  remote proxy sites/files to fetch at validation/start. By default it ships
+  with public raw list endpoints (TheSpeedX, monosans, proxy-list.download);
+  replace or clear it with the sites you trust. Each entry can be a plain URL
+  or local file, or use a `http|` / `socks5|` prefix to tag bare `host:port`
+  lines from that source with the protocol (explicit schemes in the content
+  always win). Plain-text lists, proxy URLs and simple HTML tables
+  (`<td>IP</td><td>PORT</td>`) are parsed. `-pl|--proxy-list <file>` overrides
+  the local `external_proxies_file` (remote sources still apply).
+  `external_proxy_max_candidates` (default 200; 0 = no cap) limits how many
+  deduped candidates are sent to validation. `support/proxies/` is gitignored
+  because lists may contain credentials.
 - Validation output: `${external_proxies_validated_file}` inside the runtime
   tree (`/tmp/g4sp4rz1nh0/proxies_validated.txt`) and a host copy at
   `external_proxies_host_validated_file`
@@ -193,8 +201,10 @@ cp support/templates/proxies.txt.example support/proxies/proxies.txt   # manual 
   (otherwise layer7 checks can mark them DOWN and the master returns 503).
 - Config keys live in `conf.d/g4sp4rz1nh0_external_proxies.conf`:
   `proxy_mode`, `external_proxies_file`,
-  `external_proxy_sources`, validation URL/attempts/required_success/timeout/
-  workers/max_latency_ms/max_active, `external_privoxy_start_port`. CLI:
+  `external_proxy_sources` (remote proxy-list sites/files, with optional
+  `http|`/`socks5|` hints), validation URL/attempts/required_success/timeout/
+  workers/max_latency_ms/max_candidates/max_active,
+  `external_privoxy_start_port`. CLI:
   `-pm|--proxy-mode <tor|external|both>`, `-pl|--proxy-list <file>`,
   `--validate-proxies`.
 - **Opsec warning:** public/free proxies can log, inject or modify traffic and

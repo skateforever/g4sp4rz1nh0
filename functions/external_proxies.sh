@@ -6,7 +6,7 @@
 # And is responsible to get the functions:                    #
 #                                                             #
 #   * normalize_external_proxy_line / parse_external_proxy    #
-#   * load_external_proxy_candidates                          #
+#   * parse_external_proxy_source / load_external_proxy_candidates #
 #   * external_validate_proxy_worker                          #
 #   * run_external_proxy_validation                           #
 #   * count_validated_external_proxies                        #
@@ -52,6 +52,11 @@ normalize_external_proxy_line(){
     if [[ "${host}" == "${hostport}" || -z "${host}" || -z "${port}" || ! "${port}" =~ ^[0-9]+$ ]]; then
         return 1
     fi
+    # Reject whitespace/extra separators that would slip through port-only checks
+    # (e.g. two IP:PORT tokens on the same line).
+    if [[ ! "${host}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+        return 1
+    fi
     if [[ "${port}" -lt 1 || "${port}" -gt 65535 ]]; then
         return 1
     fi
@@ -80,64 +85,156 @@ parse_external_proxy(){
     return 0
 }
 
-# collect_external_proxy_raw <raw_file> — concatenates external_proxies_file
-# (when readable) and every external_proxy_sources entry (http(s) URL fetched
-# with curl, or local file path) into <raw_file>.
-collect_external_proxy_raw(){
-    local raw_file="$1" source
-    : > "${raw_file}"
-    if [[ -r "${external_proxies_file}" ]]; then
-        cat "${external_proxies_file}" >> "${raw_file}" 2>/dev/null
-    fi
-    for source in "${external_proxy_sources[@]}"; do
-        [[ -z "${source}" ]] && continue
-        case "${source}" in
-            http://*|https://*)
-                if ! curl -fsSL --max-time "${external_proxy_validation_timeout}" "${source}" >> "${raw_file}" 2>/dev/null; then
-                    message_error "Could not fetch external proxy source ${source} (skipped)."
-                fi
-                ;;
-            *)
-                if [[ -r "${source}" ]]; then
-                    cat "${source}" >> "${raw_file}" 2>/dev/null
-                else
-                    message_error "External proxy source file not readable: ${source} (skipped)."
-                fi
+# parse_external_proxy_source <entry> — splits an external_proxy_sources entry
+# into ep_source_scheme (optional "http"/"socks5" prefix, empty = auto/http for
+# bare lines) and ep_source_target (URL or local file path). Entry syntax:
+#   https://site/list.txt        (bare host:port lines -> http://)
+#   socks5|https://site/list.txt (bare host:port lines -> socks5://)
+#   socks5|/path/to/list.txt     (local file with the same convention)
+parse_external_proxy_source(){
+    local entry="$1" prefix
+    ep_source_scheme=""
+    ep_source_target="${entry}"
+    if [[ "${entry}" == *"|"* ]]; then
+        prefix="${entry%%|*}"
+        case "${prefix}" in
+            http|socks5)
+                ep_source_scheme="${prefix}"
+                ep_source_target="${entry#*|}"
                 ;;
         esac
-    done
+    fi
+}
+
+# append_external_proxy_candidates_from_file <file> <scheme_hint> <out_file>
+# — extracts proxies from a downloaded/local list file and appends normalized
+# entries to <out_file>. Handles plain text lists (one proxy per line, including
+# user:pass@host:port), JSON/CSV-ish lines with embedded proxies, and simple
+# HTML tables (<td>IP</td><td>PORT</td> becomes IP:PORT). Explicit schemes in
+# the content win over the source hint; bare host:port uses <scheme_hint> when
+# provided, otherwise http://.
+append_external_proxy_candidates_from_file(){
+    local file="$1" hint="${2:-}" out_file="$3"
+    local pre_file="${out_file}.pre"
+    local line norm tokens token token_clean
+    # Flatten simple HTML tables so adjacent IP/port cells become IP:PORT.
+    if ! sed -E -e 's#</t[dh]>[[:space:]]*<t[dh][^>]*>#:#g' -e 's#<[^>]*># #g' "${file}" > "${pre_file}" 2>/dev/null; then
+        cp "${file}" "${pre_file}" 2>/dev/null || return 1
+    fi
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        line="$(printf '%s' "${line}" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        [[ -z "${line}" || "${line:0:1}" == "#" ]] && continue
+        # Whole-line forms first: preserves bare user:pass@host:port and exact lines.
+        if [[ -n "${hint}" && "${line}" != *"://"* ]]; then
+            if norm="$(normalize_external_proxy_line "${hint}://${line}")"; then
+                printf '%s\n' "${norm}" >> "${out_file}"
+                continue
+            fi
+        fi
+        if norm="$(normalize_external_proxy_line "${line}")"; then
+            printf '%s\n' "${norm}" >> "${out_file}"
+            continue
+        fi
+        # Arbitrary text/HTML/JSON/CSV line: extract embedded proxy URLs and IP:port tokens.
+        tokens="$(printf '%s\n' "${line}" | grep -Eo '(https?|socks5h?)://[^[:space:]"<>]+|([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}' 2>/dev/null || true)"
+        [[ -z "${tokens}" ]] && continue
+        while IFS= read -r token; do
+            [[ -z "${token}" ]] && continue
+            token_clean="$(printf '%s' "${token}" | sed -e "s/[.,;)'\"\`>]*$//")"
+            [[ -z "${token_clean}" ]] && continue
+            if [[ "${token_clean}" == *"://"* ]]; then
+                norm="$(normalize_external_proxy_line "${token_clean}")" || continue
+            elif [[ -n "${hint}" ]]; then
+                norm="$(normalize_external_proxy_line "${hint}://${token_clean}")" || continue
+            else
+                norm="$(normalize_external_proxy_line "${token_clean}")" || continue
+            fi
+            printf '%s\n' "${norm}" >> "${out_file}"
+        done <<< "${tokens}"
+    done < "${pre_file}"
+    rm -f "${pre_file}" 2>/dev/null
     return 0
 }
 
-# load_external_proxy_candidates — gathers/normalizes/dedupes candidates and
-# writes ${external_proxies_candidates_file}. Returns 1 when nothing valid.
+# load_external_proxy_candidates — gathers candidates from external_proxies_file
+# plus every external_proxy_sources entry (remote site URL via curl or local
+# file), normalizes/dedupes them and writes ${external_proxies_candidates_file}.
+# Returns 1 when nothing valid.
 load_external_proxy_candidates(){
-    local raw_file="${external_proxies_candidates_file}.raw"
     local candidates_file="${external_proxies_candidates_file}"
-    local line norm count=0
+    local raw_tmp="${external_proxies_candidates_file}.raw"
+    local source entry count=0 total_before_cap=0 max_candidates
+    local source_files=() source_file idx=0
     mkdir -p "$(dirname "${candidates_file}")" 2>/dev/null
     if [[ ! -r "${external_proxies_file}" && "${#external_proxy_sources[@]}" -eq 0 ]]; then
         message_error "No external proxy list found: ${external_proxies_file}"
         message_info "Copy support/templates/proxies.txt.example to ${external_proxies_file}, fill it (or use -pl <file> / external_proxy_sources in conf) and rerun."
         return 1
     fi
-    collect_external_proxy_raw "${raw_file}" || return 1
-    : > "${candidates_file}"
-    while IFS= read -r line || [[ -n "${line}" ]]; do
-        [[ -z "${line}" ]] && continue
-        if norm="$(normalize_external_proxy_line "${line}")"; then
-            printf '%s\n' "${norm}" >> "${candidates_file}"
+    if [[ -r "${external_proxies_file}" ]]; then
+        source_file="${external_proxies_candidates_file}.src_${idx}"
+        idx=$((idx + 1))
+        : > "${source_file}"
+        append_external_proxy_candidates_from_file "${external_proxies_file}" "" "${source_file}"
+        if [[ -s "${source_file}" ]]; then
+            source_files+=("${source_file}")
+        else
+            rm -f "${source_file}" 2>/dev/null
         fi
-    done < "${raw_file}"
-    rm -f "${raw_file}"
-    if [[ -s "${candidates_file}" ]]; then
-        awk '!seen[$0]++' "${candidates_file}" > "${candidates_file}.uniq" && mv -f "${candidates_file}.uniq" "${candidates_file}"
-        count="$(grep -c . "${candidates_file}" 2>/dev/null)"
     fi
-    if [[ "${count:-0}" -eq 0 ]]; then
+    for source in "${external_proxy_sources[@]}"; do
+        [[ -z "${source}" ]] && continue
+        parse_external_proxy_source "${source}"
+        entry="${ep_source_target}"
+        source_file="${external_proxies_candidates_file}.src_${idx}"
+        : > "${source_file}" 2>/dev/null
+        case "${entry}" in
+            http://*|https://*)
+                if curl -fsSL --connect-timeout "${external_proxy_validation_timeout:-8}" --max-time "${external_proxy_validation_timeout:-8}" "${entry}" -o "${raw_tmp}" 2>/dev/null; then
+                    append_external_proxy_candidates_from_file "${raw_tmp}" "${ep_source_scheme}" "${source_file}"
+                else
+                    message_error "Could not fetch external proxy source ${entry} (skipped)."
+                fi
+                rm -f "${raw_tmp}" 2>/dev/null
+                ;;
+            *)
+                if [[ -r "${entry}" ]]; then
+                    append_external_proxy_candidates_from_file "${entry}" "${ep_source_scheme}" "${source_file}"
+                else
+                    message_error "External proxy source file not readable: ${entry} (skipped)."
+                fi
+                ;;
+        esac
+        if [[ -s "${source_file}" ]]; then
+            source_files+=("${source_file}")
+            idx=$((idx + 1))
+        else
+            rm -f "${source_file}" 2>/dev/null
+        fi
+    done
+    : > "${candidates_file}"
+    if [[ "${#source_files[@]}" -gt 0 ]]; then
+        # Round-robin across local file + every source so the candidate cap is
+        # shared across HTTP and SOCKS5 lists instead of taking only the first
+        # (often huge) HTTP list.
+        awk 'FNR == 1 { f++ } { line[f, FNR] = $0; if (FNR > max) max = FNR } END { for (n = 1; n <= max; n++) for (j = 1; j <= f; j++) if ((j, n) in line) print line[j, n] }' "${source_files[@]}" | awk '!seen[$0]++' > "${candidates_file}"
+        for source_file in "${source_files[@]}"; do
+            rm -f "${source_file}" 2>/dev/null
+        done
+        count="$(grep -c . "${candidates_file}" 2>/dev/null)"
+        count="${count:-0}"
+    fi
+    if [[ "${count}" -eq 0 ]]; then
         message_error "No valid proxy lines found in candidate list/sources."
         message_info "Expected lines: http://[user:pass@]host:port or socks5://[user:pass@]host:port (see support/templates/proxies.txt.example)."
         return 1
+    fi
+    total_before_cap="${count}"
+    max_candidates="${external_proxy_max_candidates:-0}"
+    if [[ "${max_candidates}" =~ ^[0-9]+$ && "${max_candidates}" -gt 0 && "${count}" -gt "${max_candidates}" ]]; then
+        head -n "${max_candidates}" "${candidates_file}" > "${candidates_file}.cap" && mv -f "${candidates_file}.cap" "${candidates_file}"
+        count="${max_candidates}"
+        message_info "External proxy candidate cap: ${count} of ${total_before_cap} (external_proxy_max_candidates)"
     fi
     external_proxy_candidate_count="${count}"
     message_info "External proxy candidates: ${count}"
