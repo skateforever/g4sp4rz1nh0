@@ -2,6 +2,11 @@
 # The HTTP, SOCKS5 and stats ports below are configurable; defaults are the
 # current 63535 / 63536 / 63537 (published on g4sp4rz1nh0_docker_host_address).
 
+# haproxy runtime tree/files (root comes from g4sp4rz1nh0_core.conf)
+haproxy_dir_temp_files="${g4sp4rz1nh0_dir_temp_files}/haproxy"
+haproxy_master_proxy_cfg="${haproxy_dir_temp_files}/g4sp4rz1nh0_tor_master_proxy.cfg"
+haproxy_pidfile="${haproxy_dir_temp_files}/haproxy.pid"
+
 # haproxy
 haproxy_path="$(command -v haproxy)"
 haproxy_listen_addr="127.0.0.1"
@@ -32,3 +37,10 @@ haproxy_master_client_timeout="60"
 # (proxy_mode=external).
 load_balancing_algorithm="roundrobin"
 haproxy_http_reuse="never"
+# Plaintext-HTTP request header rewrite to look like a Tor Browser request
+# (HTTPS CONNECT tunnels are untouched).
+tor_browser_user_agent="Mozilla/5.0 (Windows NT 10.0; rv:128.0) Gecko/20100101 Firefox/128.0"
+haproxy_spoof_tor_browser_headers="yes"
+# Disabled by default: rewriting response headers masks the target's real
+# headers (bad for black-box pentest findings). Set "yes" for extra hardening.
+include_security_headers_in_http_response="no"

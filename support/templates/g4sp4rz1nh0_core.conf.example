@@ -1,4 +1,4 @@
-# g4sp4rz1nh0 — core configuration: colours, dates, user, defaults, runtime paths and client helper paths.
+# g4sp4rz1nh0 — core configuration: colours, dates, user, defaults, runtime root and client helper path.
 # Sourced first by g4sp4rz1nh0 and g4sp4rz1nh0-docker; keep the dependency order.
 
 # colours
@@ -21,27 +21,14 @@ user_id=$(id -un)
 infra_type="none"
 change_country_onthefly="no"
 
-# runtime tree (everything a run creates lives under g4sp4rz1nh0_dir_temp_files;
-# removed by -k|--kill, -sd|--shutdown and by g4sp4rz1nh0-docker --shutdown)
+# runtime root (everything a run creates lives under g4sp4rz1nh0_dir_temp_files;
+# removed by -k|--kill, -sd|--shutdown and by g4sp4rz1nh0-docker --shutdown).
+# Component directories/files live in their own conf files (haproxy/tor/privoxy/dns).
 g4sp4rz1nh0_dir_temp_files="/tmp/g4sp4rz1nh0"
-tor_dir_temp_files="${g4sp4rz1nh0_dir_temp_files}/tor"
-privoxy_dir_temp_files="${g4sp4rz1nh0_dir_temp_files}/privoxy"
-haproxy_dir_temp_files="${g4sp4rz1nh0_dir_temp_files}/haproxy"
 
-# runtime files
+# generic runtime files
 g4sp4rz1nh0_startup_log="${g4sp4rz1nh0_dir_temp_files}/startup.log"
 g4sp4rz1nh0_access_log="${g4sp4rz1nh0_dir_temp_files}/access.log"
-# Persisted so background helper modes (--country-rotation) reuse the SAME
-# plaintext password the parent run wrote (hashed) into the torrc files.
-g4sp4rz1nh0_control_password_file="${g4sp4rz1nh0_dir_temp_files}/.control_password"
-haproxy_master_proxy_cfg="${haproxy_dir_temp_files}/g4sp4rz1nh0_tor_master_proxy.cfg"
-haproxy_pidfile="${haproxy_dir_temp_files}/haproxy.pid"
-tor_instances_running_list="${tor_dir_temp_files}/instances_running_list.txt"
-tor_current_country_list="${tor_dir_temp_files}/current_country_list.txt"
-tor_used_country_list="${tor_dir_temp_files}/used_country_list.txt"
-# Persisted so --status / --status-loop (fresh entry invocations without -re)
-# can show the relay enforcing mode of the running stack.
-tor_relay_enforcing_mode_file="${tor_dir_temp_files}/.relay_enforcing_mode"
 g4sp4rz1nh0_proxy_mode_file="${g4sp4rz1nh0_dir_temp_files}/.proxy_mode"
 
 # client helpers (proxychains-ng config path)

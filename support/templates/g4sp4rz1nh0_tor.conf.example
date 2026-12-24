@@ -36,6 +36,18 @@ release_tor_instance_ready_count="yes"
 # releasing the wait (release_tor_instance_ready_count=yes) or aborting.
 tor_ready_timeout="300"
 
+# tor runtime tree/files (root comes from g4sp4rz1nh0_core.conf)
+tor_dir_temp_files="${g4sp4rz1nh0_dir_temp_files}/tor"
+# Persisted so background helper modes (--country-rotation) reuse the SAME
+# plaintext password the parent run wrote (hashed) into the torrc files.
+g4sp4rz1nh0_control_password_file="${g4sp4rz1nh0_dir_temp_files}/.control_password"
+tor_instances_running_list="${tor_dir_temp_files}/instances_running_list.txt"
+tor_current_country_list="${tor_dir_temp_files}/current_country_list.txt"
+tor_used_country_list="${tor_dir_temp_files}/used_country_list.txt"
+# Persisted so --status / --status-loop (fresh entry invocations without -re)
+# can show the relay enforcing mode of the running stack.
+tor_relay_enforcing_mode_file="${tor_dir_temp_files}/.relay_enforcing_mode"
+
 # tor
 tor_path="$(command -v tor)"
 tor_listen_addr="127.0.0.1"
@@ -58,16 +70,9 @@ retries="10"
 max_concurrent_request="20"
 tor_logdir="${tor_dir_temp_files}"
 tor_logname="tor_log_"
-tor_browser_user_agent="Mozilla/5.0 (Windows NT 10.0; rv:128.0) Gecko/20100101 Firefox/128.0"
-# Rewrite/del plaintext-HTTP request headers on the master HTTP frontend so
-# they resemble a Tor Browser request (HTTPS CONNECT tunnels are untouched).
-haproxy_spoof_tor_browser_headers="yes"
 # RFC1918/loopback/CPE/link-local/reserved ranges that must bypass the proxy
 # (exported as no_proxy by configure_shell_proxy; matches Splitter's list).
 tor_do_not_proxy="127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,0.0.0.0/8,100.64.0.0/10,169.254.0.0/16,192.0.0.0/24,192.0.2.0/24,192.88.99.0/24,198.18.0.0/15,198.51.100.0/24,203.0.113.0/24,224.0.0.0/4,240.0.0.0/4,255.255.255.255/32"
-# Disabled by default: rewriting response headers masks the target's real
-# headers (bad for black-box pentest findings). Set "yes" for extra hardening.
-include_security_headers_in_http_response="no"
 # Optional upstream HTTP proxy for TOR's own OR connections (HTTPSProxy):
 # host:port (or host for port 443) and optional Basic auth user:pass.
 # Used to chain TOR egress through another proxy/VPS layer (layered SPLITTER

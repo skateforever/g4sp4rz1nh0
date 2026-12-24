@@ -22,10 +22,10 @@ support/ansible/               node prep: Docker + host VPN + optional nftables 
 support/templates/             .example reference configs (g4sp4rz1nh0_*.conf, torrc, haproxy.cfg, privoxy.conf, dnsdist.conf, proxychains.conf)
 support/user.js                browser hardening (arkenfox-based user.js from upstream splitter; copy to a Firefox profile)
 conf.d/
-  g4sp4rz1nh0_core.conf            colours/dates/user/defaults + runtime tree/client helper paths
+  g4sp4rz1nh0_core.conf            colours/dates/user/defaults + runtime root/client helper path
   g4sp4rz1nh0_docker.conf          docker wrapper (image/container/platform/bind addr/limits)
   g4sp4rz1nh0_remote.conf          remote fleet (nodes/tunnels/master) + provisioning (terraform/ansible)
-  g4sp4rz1nh0_haproxy.conf         master HTTP/SOCKS/stats ports + health checks
+  g4sp4rz1nh0_haproxy.conf         master HTTP/SOCKS/stats ports + health checks + header controls
   g4sp4rz1nh0_privoxy.conf         Privoxy instances
   g4sp4rz1nh0_dns.conf             dnsdist DNS LB ports/policy
   g4sp4rz1nh0_tor.conf             TOR countries + base ports/bootstrap/leak protection + torrc tuning
