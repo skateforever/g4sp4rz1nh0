@@ -52,7 +52,6 @@ reset_vars(){
 # support/templates named <file>.example.
 g4sp4rz1nh0_config_files=(
     g4sp4rz1nh0_core.conf
-    g4sp4rz1nh0_docker.conf
     g4sp4rz1nh0_remote.conf
     g4sp4rz1nh0_haproxy.conf
     g4sp4rz1nh0_privoxy.conf

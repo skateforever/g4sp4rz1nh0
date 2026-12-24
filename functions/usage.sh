@@ -82,7 +82,7 @@ g4sp4rz1nh0_usage_body(){
     echo -e "\t- External proxy workflow: cp support/templates/proxies.txt.example support/proxies/proxies.txt;"
     echo -e "\t  fill it, validate with ${yellow}--validate-proxies${reset}, then run ${yellow}-pm external -l${reset} (isolated, replaces TOR)"
     echo -e "\t  or ${yellow}-i 2 -c 5 -re exit -l -pm both${reset} (parallel with TOR)."
-    echo -e "\t- Configuration is split by function into ${yellow}conf.d/g4sp4rz1nh0_*.conf${reset} (core, docker, remote, haproxy,"
+    echo -e "\t- Configuration is split by function into ${yellow}conf.d/g4sp4rz1nh0_*.conf${reset} (core, remote, haproxy,"
     echo -e "\t  privoxy, dns, tor, external_proxies)."
     echo -e "\t- Ports are configurable in ${yellow}g4sp4rz1nh0_haproxy.conf${reset} (SOCKS ${haproxy_master_socks_port}, HTTP ${haproxy_master_proxy_port}, stats ${haproxy_master_proxy_stat_port})"
     echo -e "\t  and ${yellow}g4sp4rz1nh0_dns.conf${reset} (container ${dns_lb_port}, host ${dns_lb_host_port:-${dns_lb_port}})."

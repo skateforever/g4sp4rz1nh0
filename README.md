@@ -23,7 +23,7 @@ support/templates/             .example reference configs (g4sp4rz1nh0_*.conf, t
 support/user.js                browser hardening (arkenfox-based user.js from upstream splitter; copy to a Firefox profile)
 conf.d/
   g4sp4rz1nh0_core.conf            colours/dates/user/defaults + runtime root/client helper path
-  g4sp4rz1nh0_docker.conf          docker wrapper (image/container/platform/bind addr/limits)
+                                   + docker wrapper (image/container/platform/bind addr/limits)
   g4sp4rz1nh0_remote.conf          remote fleet (nodes/tunnels/master) + provisioning (terraform/ansible)
   g4sp4rz1nh0_haproxy.conf         master HTTP/SOCKS/stats ports + health checks + header controls
   g4sp4rz1nh0_privoxy.conf         Privoxy instances
@@ -278,7 +278,7 @@ country list) as soon as it appears in the container logs; the container runs
 in `--hold` mode (foreground while HAProxy lives) and traps SIGTERM/SIGINT to
 stop everything cleanly. Image/container/platform/host bind address/limits
 (tmpfs size, nofile, memory) all come from
-`conf.d/g4sp4rz1nh0_docker.conf`.
+`conf.d/g4sp4rz1nh0_core.conf`.
 
 # Usage (remote fleet — -r|--remote)
 
