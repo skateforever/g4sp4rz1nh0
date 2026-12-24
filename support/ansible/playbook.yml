@@ -1,0 +1,112 @@
+---
+# Prepare each g4sp4rz1nh0 remote node: Docker (for the g4sp4rz1nh0 container)
+# + host VPN (openvpn/wireguard, configs supplied by the operator) + optional
+# nftables kill switch. The g4sp4rz1nh0 runtime itself is NOT started here —
+# `g4sp4rz1nh0-docker -r ...` syncs the repo and starts the container later.
+- name: Prepare g4sp4rz1nh0 VPS node (Docker + host VPN)
+  hosts: g4sp4rz1nh0_nodes
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Validate kill switch variables
+      ansible.builtin.assert:
+        that:
+          - vpn_endpoint_ip | length > 0
+          - vpn_endpoint_port | string | length > 0
+          - vpn_interface | length > 0
+        fail_msg: "killswitch_enabled is true but vpn_endpoint_ip/vpn_endpoint_port/vpn_interface are missing in group_vars/host_vars."
+      when: killswitch_enabled | bool
+
+    - name: Install base packages
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - docker.io
+          - nftables
+          - tar
+        state: present
+        update_cache: true
+
+    - name: Ensure Docker is enabled and running
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Install OpenVPN packages
+      ansible.builtin.apt:
+        name:
+          - openvpn
+        state: present
+      when: vpn_type == "openvpn"
+
+    - name: Install WireGuard packages
+      ansible.builtin.apt:
+        name:
+          - wireguard-tools
+        state: present
+      when: vpn_type == "wireguard"
+
+    - name: Deploy OpenVPN client config (support/ansible/vpn_configs/<host>.ovpn)
+      ansible.builtin.copy:
+        src: "vpn_configs/{{ inventory_hostname }}.ovpn"
+        dest: /etc/openvpn/g4sp4rz1nh0.conf
+        owner: root
+        group: root
+        mode: "0600"
+      notify: Restart OpenVPN
+      when: vpn_type == "openvpn"
+
+    - name: Enable OpenVPN service
+      ansible.builtin.service:
+        name: openvpn@g4sp4rz1nh0
+        state: started
+        enabled: true
+      when: vpn_type == "openvpn"
+
+    - name: Deploy WireGuard config (support/ansible/vpn_configs/<host>.conf)
+      ansible.builtin.copy:
+        src: "vpn_configs/{{ inventory_hostname }}.conf"
+        dest: /etc/wireguard/wg0.conf
+        owner: root
+        group: root
+        mode: "0600"
+      notify: Restart WireGuard
+      when: vpn_type == "wireguard"
+
+    - name: Enable WireGuard service
+      ansible.builtin.service:
+        name: wg-quick@wg0
+        state: started
+        enabled: true
+      when: vpn_type == "wireguard"
+
+    - name: Deploy nftables kill switch ruleset
+      ansible.builtin.template:
+        src: killswitch.nft.j2
+        dest: /etc/nftables-g4sp4rz1nh0.nft
+        owner: root
+        group: root
+        mode: "0600"
+      when: killswitch_enabled | bool
+
+    - name: Load nftables kill switch ruleset
+      ansible.builtin.command:
+        cmd: nft -f /etc/nftables-g4sp4rz1nh0.nft
+      changed_when: true
+      when: killswitch_enabled | bool
+
+  handlers:
+    - name: Restart OpenVPN
+      ansible.builtin.service:
+        name: openvpn@g4sp4rz1nh0
+        state: restarted
+      when: vpn_type == "openvpn"
+
+    - name: Restart WireGuard
+      ansible.builtin.service:
+        name: wg-quick@wg0
+        state: restarted
+      when: vpn_type == "wireguard"

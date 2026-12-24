@@ -1,0 +1,144 @@
+#!/bin/bash
+#############################################################
+#                                                           #
+# g4sp4rz1nh0 — TOR proxy mesh for black box pentests       #
+#                                                           #
+# Fork of splitter (github.com/renergr1nch/splitter),       #
+# restructured after the collector layout:                  #
+#                                                           #
+#   conf.d/    runtime plumbing + per-tool parameters       #
+#   functions/ CLI, checks, lifecycle and orchestration     #
+#   sources/   config bodies rendered per component         #
+#                                                           #
+#############################################################
+
+g4sp4rz1nh0_command_line="$0 $*"
+g4sp4rz1nh0_path="$(cd "$(dirname "$0")" && pwd)"
+
+[[ -s "${g4sp4rz1nh0_path}/functions/utils.sh" ]] && source "${g4sp4rz1nh0_path}/functions/utils.sh"
+
+# Internal background modes (--country-rotation / --renew-circuits) are
+# re-invocations of this same script; don't print the banner into the
+# console a second time for them.
+_internal_mode="no"
+for _arg in "$@"; do
+    case "${_arg}" in
+        --country-rotation|--renew-circuits) _internal_mode="yes" ;;
+    esac
+done
+[[ "${_internal_mode}" == "no" ]] && banner
+unset _arg
+
+reset_vars
+
+# Configuration lives in one file: conf.d/g4sp4rz1nh0.conf (runtime paths,
+# defaults, docker, haproxy, privoxy, tor and countries). It defines
+# ${red}/${yellow}/${reset} used by every error message below.
+_cfg_file="${g4sp4rz1nh0_path}/conf.d/g4sp4rz1nh0.conf"
+if [ -s "${_cfg_file}" ]; then
+    source "${_cfg_file}"
+else
+    [[ "${_internal_mode}" == "no" ]] && banner
+    echo -e "Please ${red}make sure${reset} you have the ${yellow}${_cfg_file}${reset} file."
+    echo -e "${yellow}You need this file to run g4sp4rz1nh0${reset}!\n"
+    exit 1
+fi
+unset _cfg_file
+
+# Environment overrides (env > conf.d > default), applied after sourcing the
+# config: used by g4sp4rz1nh0-docker to pass HAPROXY_LISTEN_ADDR=0.0.0.0.
+apply_env_overrides
+
+# Checking if the essential functions are there
+for file in check_binaries.sh usage.sh message.sh menu.sh check_execution.sh check_structure.sh \
+    haproxy.sh tor.sh privoxy.sh watchdog.sh remote.sh run.sh; do
+    _function="${g4sp4rz1nh0_path}/functions/${file}"
+    if [ -s "${_function}" ]; then
+        source "${_function}"
+    else
+        echo -e "Please ${red}make sure${reset} you have the ${yellow}\"${_function}\"${reset} file."
+        echo -e "${yellow}You need this file to execute g4sp4rz1nh0${reset}!"
+        echo -e "The g4sp4rz1nh0 execution ${red}failed${reset} at ${yellow}$(date +"%Y%m%d %H:%M")${reset} due missing essential files!"
+        exit 1
+    fi
+done
+unset file _function
+
+# Source the config bodies rendered per component (TOR, Privoxy, HAProxy).
+for source_file in torrc.sh privoxy.sh haproxy.sh tor_expect.sh; do
+    _source="${g4sp4rz1nh0_path}/sources/${source_file}"
+    if [ -s "${_source}" ]; then
+        source "${_source}"
+    else
+        echo -e "Please ${red}make sure${reset} you have the ${yellow}\"${_source}\"${reset} file."
+        echo -e "The g4sp4rz1nh0 execution ${red}failed${reset} at ${yellow}$(date +"%Y%m%d %H:%M")${reset} due missing source files!"
+        exit 1
+    fi
+done
+unset source_file _source
+
+check_binaries
+
+[[ $# -eq 0 ]] && { echo -e "You're using the g4sp4rz1nh0 without parameters.\n" ; usage ; } || menu "$@"
+
+# Internal modes — same entry script dispatched by the background helpers.
+if [[ "${renew_circuits_check}" == "yes" ]]; then
+    run_circuit_renewal_loop
+    exit 0
+fi
+
+if [[ "${watchdog_check}" == "yes" ]]; then
+    run_country_rotation_watchdog
+    exit 0
+fi
+
+# -sd|--shutdown tears everything this runtime tree launched down. Must be
+# used alone (same rule as collector's -sd|--shutdown); the host wrapper uses
+# `docker stop`, which reaches the --hold SIGTERM trap and calls the same
+# stop function.
+if [[ "${shutdown_check}" == "yes" ]]; then
+    if [[ "${args_count}" -ne 1 ]]; then
+        message_error "-sd|--shutdown must be used alone, with no other parameters."
+        usage
+    fi
+    message_info "Stopping g4sp4rz1nh0 instances..."
+    stop_g4sp4rz1nh0
+    message_ok "g4sp4rz1nh0 stopped."
+    exit 0
+fi
+
+# -k|--kill ignores all other options: stops everything this runtime tree
+# launched and exits.
+if [[ "${kill_check}" == "yes" ]]; then
+    message_info "Stopping g4sp4rz1nh0 instances..."
+    stop_g4sp4rz1nh0
+    message_ok "g4sp4rz1nh0 stopped."
+    exit 0
+fi
+
+# --hold (g4sp4rz1nh0-docker: local, -r remote): stop cleanly on
+# SIGTERM/SIGINT instead of leaving daemons behind — container main process
+# must stop everything when `docker stop` (SIGTERM) arrives.
+if [[ "${hold_check}" == "yes" ]]; then
+    trap 'message_info "Signal received — stopping g4sp4rz1nh0."; stop_g4sp4rz1nh0; exit 143' SIGTERM
+    trap 'message_info "Interrupted — stopping g4sp4rz1nh0."; stop_g4sp4rz1nh0; exit 130' SIGINT
+fi
+
+# --remote-master (g4sp4rz1nh0-docker -r): HAProxy master only, fronting the
+# SSH-tunneled remote nodes. No tor/privoxy/countries locally.
+if [[ "${remote_master_check}" == "yes" ]]; then
+    run_remote_master
+    hold_g4sp4rz1nh0
+    exit 0
+fi
+
+check_execution
+check_parameter_conflicts
+
+run_g4sp4rz1nh0
+
+if [[ "${hold_check}" == "yes" ]]; then
+    hold_g4sp4rz1nh0
+fi
+
+exit 0

@@ -1,0 +1,32 @@
+# Host-level kill switch for {{ inventory_hostname }} -------------------------------------------------
+# Locks HOST egress (OUTPUT + FORWARD, so Docker-forwarded container traffic
+# is covered too) to the VPN tunnel. INPUT is untouched so SSH management
+# keeps working; established/related keeps SSH replies flowing; DNS on
+# physical interfaces is dropped (no DNS leak). Atomic table rebuild:
+# load with `nft -f /etc/nftables-g4sp4rz1nh0.nft` (idempotent).
+table inet g4sp4rz1nh0_vpn
+delete table inet g4sp4rz1nh0_vpn
+table inet g4sp4rz1nh0_vpn {
+    chain output {
+        type filter hook output priority filter; policy accept
+        oifname "lo" accept
+        ct state established,related accept
+        ip daddr {{ vpn_endpoint_ip }} udp dport {{ vpn_endpoint_port }} accept
+        ip daddr {{ vpn_endpoint_ip }} tcp dport {{ vpn_endpoint_port }} accept
+        oifname "{{ vpn_interface }}" accept
+        drop
+    }
+    chain forward {
+        type filter hook forward priority filter; policy accept
+        ct state established,related accept
+        iifname "docker*" oifname "{{ vpn_interface }}" accept
+        iifname "br-*" oifname "{{ vpn_interface }}" accept
+        iifname "docker*" oifname "docker*" accept
+        iifname "br-*" oifname "br-*" accept
+        iifname "docker*" oifname "br-*" accept
+        iifname "br-*" oifname "docker*" accept
+        iifname "lo" oifname "docker*" accept
+        iifname "lo" oifname "br-*" accept
+        drop
+    }
+}

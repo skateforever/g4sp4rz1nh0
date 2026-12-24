@@ -1,0 +1,216 @@
+#!/bin/bash
+#############################################################
+# HAProxy config bodies rendered into the master proxy cfg  #
+#                                                           #
+# This file is an essential part of g4sp4rz1nh0's execution!#
+# And is responsible to get the functions:                  #
+#                                                           #
+#   * haproxy_config_body                                   #
+#   * haproxy_security_headers_body                         #
+#   * haproxy_tor_backend_body                              #
+#   * haproxy_tor_server_line                               #
+#   * haproxy_privoxy_backend_body                          #
+#   * haproxy_privoxy_server_line                           #
+#                                                           #
+#############################################################
+
+# haproxy_config_body — global/defaults/stats/frontends. Backends and server
+# lines are appended after (functions/haproxy.sh) as TOR and PRIVOXY
+# instances come up.
+haproxy_config_body(){
+cat <<EOF
+global
+    daemon
+    maxconn 2000
+    maxcompcpuusage 50
+    spread-checks 5
+
+defaults
+    timeout connect ${minimum_timeout}s
+    timeout server $((tor_circuit_stream_timeout + minimum_timeout))s
+    timeout client $((retries * (tor_circuit_stream_timeout + minimum_timeout) * countries))s
+    timeout check ${minimum_timeout}s
+
+listen stats
+    bind  ${haproxy_listen_addr}:${haproxy_master_proxy_stat_port}
+    mode http
+    stats  auth ${user_id}:${rand_pass}
+    stats  enable
+    stats  hide-version
+    stats  realm Ghost\ Busters
+    stats  uri ${haproxy_master_proxy_stat_uri}
+    stats refresh 5s
+
+frontend MASTER_SOCKS
+    bind ${haproxy_listen_addr}:${haproxy_master_socks_port}
+    default_backend TOR_INSTANCES
+
+frontend MASTER_PROXY
+    bind ${haproxy_listen_addr}:${haproxy_master_proxy_port}
+    default_backend PRIVOXY_INSTANCES
+    mode http
+$(haproxy_security_headers_body)
+    ###################### HTTP HEADER TOR BROWNSER SPOOFING FOR HTTP SITES ######################
+    #                                                                                            #
+    #            Rewrite the http header to looks like a normal TOR BRONSER Header.              #
+    #                                                                                            #
+    ##############################################################################################
+    http-request del-header X-Forwarded-For
+    http-request del-header x-forwarded-for
+    http-request del-header Proxy-Connection
+    http-request del-header Upgrade-Insecure-Requests
+    http-request del-header Accept-Language
+    http-request del-header Accept-Encoding
+    http-request del-header Connection
+    http-request del-header Pragma
+    http-request del-header Cache-Control
+    http-request del-header User-Agent
+    http-request del-header Accept
+    http-request del-header DNT
+    http-request add-header User-Agent "${tor_browser_user_agent}"
+    http-request add-header Accept "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+    http-request add-header Accept-Language "en-US,en;q=0.5"
+    http-request add-header Accept-Encoding "gzip, deflate"
+    http-request add-header Connection "keep-alive"
+    http-request add-header Upgrade-Insecure-Requests "1"
+EOF
+}
+
+# haproxy_security_headers_body — optional HTTP response hardening headers
+# (include_security_headers_in_http_response="yes"). Values containing ";"
+# are quoted, otherwise HAProxy treats the rest of the line as a comment.
+haproxy_security_headers_body(){
+    [[ "${include_security_headers_in_http_response}" == "yes" ]] || return 0
+cat <<EOF
+    http-response del-header X-Frame-Options
+    http-response del-header X-XSS-Protection
+    http-response del-header X-Content-Type-Options
+    http-response del-header Strict-Transport-Security
+    http-response del-header Referrer-Policy
+    http-response set-header X-Frame-Options DENY
+    http-response set-header X-XSS-Protection "1; mode=block"
+    http-response set-header X-Content-Type-Options nosniff
+    http-response set-header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+    http-response set-header Referrer-Policy no-referrer-when-downgrade
+EOF
+}
+
+haproxy_tor_backend_body(){
+cat <<EOF
+
+backend TOR_INSTANCES
+    mode tcp
+    retries $((retries * countries * instances_per_country))
+    balance ${load_balancing_algorithm}
+EOF
+}
+
+# haproxy_tor_server_line <instance> <socks_port>
+haproxy_tor_server_line(){
+printf '    server TOR_INSTANCE_%s %s:%s check inter %s fall %s rise %s observe layer4 minconn 1 maxconn %s\n' \
+    "$1" "${tor_listen_addr}" "$2" "${haproxy_health_check_interval}" "${haproxy_health_check_max_fail}" "${haproxy_health_check_min_success}" "${max_concurrent_request}"
+}
+
+# haproxy_health_check_host — host part of haproxy_health_check_url, used as
+# the Host header of the HTTP health checks.
+haproxy_health_check_host(){
+    printf '%s' "${haproxy_health_check_url}" | sed -E 's|^https?://([^/:]+).*|\1|'
+}
+
+haproxy_privoxy_backend_body(){
+    local health_check_host
+    health_check_host="$(haproxy_health_check_host)"
+cat <<EOF
+
+backend PRIVOXY_INSTANCES
+    retries $((retries * countries * instances_per_country))
+    option redispatch
+    option http-server-close
+    mode http
+    http-reuse ${haproxy_http_reuse}
+    balance ${load_balancing_algorithm}
+    option httpchk GET ${haproxy_health_check_url} HTTP/1.1
+    http-check send hdr Host "${health_check_host}" hdr User-Agent "${tor_browser_user_agent}" hdr Accept "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" hdr Accept-Language "en-US,en;q=0.5" hdr Accept-Encoding "gzip, deflate" hdr Connection keep-alive hdr Upgrade-Insecure-Requests 1
+    default-server error-limit 1 on-error mark-down
+EOF
+}
+
+# haproxy_privoxy_server_line <instance> <privoxy_port>
+haproxy_privoxy_server_line(){
+printf '    server PRIVOXY_INSTANCE_%s %s:%s check inter %s fall %s rise %s observe layer7 minconn 1 maxconn %s\n' \
+    "$1" "${privoxy_listen_addr}" "$2" "${haproxy_health_check_interval}" "${haproxy_health_check_max_fail}" "${haproxy_health_check_min_success}" "${max_concurrent_request}"
+}
+
+# haproxy_remote_server_lines <endpoints_csv> <label> <layer4|layer7>
+#   endpoints_csv: "host:port,host:port,..." (one per remote tunneled node)
+#   label: server name prefix (SOCKS / HTTP)
+# Prints one `server` line per endpoint for the remote master backends.
+haproxy_remote_server_lines(){
+    local endpoints_csv="$1" label="$2" check_kind="$3"
+    local endpoint index=0 list
+    list="$(printf '%s\n' "${endpoints_csv}" | tr ',' '\n')"
+    for endpoint in ${list}; do
+        index=$((index + 1))
+        if [[ "${check_kind}" == "layer7" ]]; then
+            printf '    server REMOTE_%s_%s %s check inter %s fall %s rise %s observe layer7\n' \
+                "${label}" "${index}" "${endpoint}" "${haproxy_health_check_interval}" "${haproxy_health_check_max_fail}" "${haproxy_health_check_min_success}"
+        else
+            printf '    server REMOTE_%s_%s %s check inter %s fall %s rise %s observe layer4\n' \
+                "${label}" "${index}" "${endpoint}" "${haproxy_health_check_interval}" "${haproxy_health_check_max_fail}" "${haproxy_health_check_min_success}"
+        fi
+    done
+}
+
+# haproxy_remote_master_body — HAProxy master for the remote fleet
+# (--remote-master mode): no tor/privoxy locally, just two frontends whose
+# backends are the SSH-tunneled remote nodes (remote_upstream_socks /
+# remote_upstream_http, injected by g4sp4rz1nh0-docker -r via env).
+haproxy_remote_master_body(){
+    local health_check_host
+    health_check_host="$(haproxy_health_check_host)"
+cat <<EOF
+global
+    daemon
+    maxconn 2000
+    maxcompcpuusage 50
+    spread-checks 5
+
+defaults
+    timeout connect ${minimum_timeout}s
+    timeout server $((tor_circuit_stream_timeout + minimum_timeout))s
+    timeout client $((tor_circuit_stream_timeout + minimum_timeout))s
+    timeout check ${minimum_timeout}s
+
+listen stats
+    bind  ${haproxy_listen_addr}:${haproxy_master_proxy_stat_port}
+    mode http
+    stats  auth ${user_id}:${rand_pass}
+    stats  enable
+    stats  hide-version
+    stats  realm Ghost\ Busters
+    stats  uri ${haproxy_master_proxy_stat_uri}
+    stats  refresh 5s
+
+frontend MASTER_SOCKS
+    bind ${haproxy_listen_addr}:${haproxy_master_socks_port}
+    default_backend REMOTE_SOCKS
+
+backend REMOTE_SOCKS
+    mode tcp
+    balance ${remote_load_balancing_algorithm}
+$(haproxy_remote_server_lines "${remote_upstream_socks}" "SOCKS" "layer4")
+
+frontend MASTER_PROXY
+    bind ${haproxy_listen_addr}:${haproxy_master_proxy_port}
+    mode http
+    default_backend REMOTE_HTTP
+
+backend REMOTE_HTTP
+    mode http
+    http-reuse ${haproxy_http_reuse:-never}
+    balance ${remote_load_balancing_algorithm}
+    option httpchk GET ${haproxy_health_check_url} HTTP/1.1
+    http-check send hdr Host "${health_check_host}" hdr User-Agent "${tor_browser_user_agent}" hdr Accept "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" hdr Accept-Language "en-US,en;q=0.5" hdr Accept-Encoding "gzip, deflate" hdr Connection keep-alive hdr Upgrade-Insecure-Requests 1
+$(haproxy_remote_server_lines "${remote_upstream_http}" "HTTP" "layer7")
+EOF
+}

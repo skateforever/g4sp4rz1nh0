@@ -1,0 +1,622 @@
+#!/bin/bash
+# g4sp4rz1nh0-docker — host-side wrapper for g4sp4rz1nh0.
+#
+# Local mode (default): runs the stack in a container with `-l|--local`.
+# Remote mode (-r|--remote): orchestrates the VPS fleet configured in
+#   remote_nodes (conf.d/g4sp4rz1nh0.conf): syncs this repo over SSH, starts
+#   ./g4sp4rz1nh0-docker <args> -l on every node, opens SSH tunnels to each
+#   node's haproxy ports and fronts them with a local HAProxy master container
+#   (entry --remote-master). No separate script — it is the same -r flag.
+# Provisioning (--provision <plan|apply|configure|destroy|output>): runs the
+#   support/terraform/ (VPS creation) and support/ansible/ (base packages + host VPN) files.
+#
+# Every knob (image, container, platform, bind address, limits, remote_nodes,
+# tunnel ports, provision settings) is read from conf.d/g4sp4rz1nh0.conf.
+# The VPN stays on the HOST: containers egress through the host default route.
+
+g4sp4rz1nh0_path="$(cd "$(dirname "$0")" && pwd)"
+_conf_file="${g4sp4rz1nh0_path}/conf.d/g4sp4rz1nh0.conf"
+
+if [ ! -s "${_conf_file}" ]; then
+    echo "g4sp4rz1nh0-docker: ${_conf_file} not found." >&2
+    exit 1
+fi
+source "${_conf_file}"
+[[ -s "${g4sp4rz1nh0_path}/functions/utils.sh" ]] && source "${g4sp4rz1nh0_path}/functions/utils.sh"
+[[ -s "${g4sp4rz1nh0_path}/functions/message.sh" ]] && source "${g4sp4rz1nh0_path}/functions/message.sh"
+unset _conf_file
+
+require_docker(){
+    if ! command -v docker > /dev/null 2>&1; then
+        echo "g4sp4rz1nh0-docker: docker binary not found on PATH." >&2
+        exit 1
+    fi
+}
+
+require_tools(){
+    local tool
+    for tool in docker ssh tar; do
+        if ! command -v "${tool}" > /dev/null 2>&1; then
+            message_error "g4sp4rz1nh0-docker: '${tool}' not found on PATH."
+            exit 1
+        fi
+    done
+}
+
+g4sp4rz1nh0_docker_usage(){
+    cat <<EOF
+Usage:
+  ${0} -i 2 -c 5 -re exit -l [-p]          Run the local stack in a container (args go to g4sp4rz1nh0)
+  ${0} -i 2 -c 5 -re speed -l -p           Same, with the --paranoid country rotation watchdog
+  ${0} -r -i 2 -c 5 -re exit [-p]          Remote fleet: deploy/start every node in remote_nodes,
+                                           open SSH tunnels and front them with a local HAProxy master
+  ${0} --provision <subcommand>            Terraform/Ansible provisioning of the VPS fleet:
+                                             plan      terraform plan (support/terraform/)
+                                             apply     create the VPS (support/terraform/)
+                                             output    show IPs / ssh targets (support/terraform/)
+                                             configure run ansible-playbook (Docker + host VPN)
+                                             destroy   destroy the VPS (support/terraform/)
+  ${0} --shutdown                          Stop local container + remote master/tunnels/nodes (if configured)
+  ${0} --status                            Show local container + remote master/tunnels/nodes (if configured)
+  ${0} --logs                              Follow the local container logs
+  ${0} --image-build                       Build the image (${g4sp4rz1nh0_docker_image})
+  ${0} --image-rm                          Remove the local image
+  ${0} -h | --help                         Show this help
+
+Every g4sp4rz1nh0 option (-c/-i/-re/-p/-k/-sd) is passed through to the
+container (local) or to every node (remote). Container/image/platform/bind
+address/ports/limits, remote_nodes, tunnel ports and provision settings all
+come from conf.d/g4sp4rz1nh0.conf.
+
+Remote browser/tool endpoints are the same as local mode: SOCKS
+${g4sp4rz1nh0_docker_host_address}:${haproxy_master_socks_port}, HTTP
+${g4sp4rz1nh0_docker_host_address}:${haproxy_master_proxy_port}, stats
+${g4sp4rz1nh0_docker_host_address}:${haproxy_master_proxy_stat_port}${haproxy_master_proxy_stat_uri}.
+
+VPN: this wrapper does NOT manage the VPN at runtime — it stays on the host
+(full tunnel). --provision configure only installs the VPN config you drop in
+support/ansible/vpn_configs/ (see support/ansible/README.md). Terraform needs HCLOUD_TOKEN in
+the environment (Hetzner Cloud provider, see support/terraform/).
+EOF
+}
+
+docker_platform(){
+    local configured="${g4sp4rz1nh0_docker_platform:-auto}" arch
+    if [[ -n "${configured}" && "${configured}" != "auto" ]]; then
+        printf '%s' "${configured}"
+        return 0
+    fi
+    arch="$(docker info --format '{{.Architecture}}' 2>/dev/null)"
+    [[ -n "${arch}" ]] || arch="$(uname -m)"
+    case "${arch}" in
+        x86_64|amd64) printf '%s' "linux/amd64" ;;
+        aarch64|arm64) printf '%s' "linux/arm64" ;;
+        *) printf '%s' "linux/amd64" ;;
+    esac
+}
+
+container_state(){
+    docker ps -a --filter "name=^/${g4sp4rz1nh0_docker_container}$" --format '{{.State}}' 2>/dev/null | head -n 1
+}
+
+remote_master_state(){
+    docker ps -a --filter "name=^/${remote_master_container}$" --format '{{.State}}' 2>/dev/null | head -n 1
+}
+
+build_image(){
+    require_docker
+    local platform
+    platform="$(docker_platform)"
+    message_info "Building ${g4sp4rz1nh0_docker_image} (${platform})..."
+    if ! docker build --platform "${platform}" -t "${g4sp4rz1nh0_docker_image}" -f "${g4sp4rz1nh0_path}/Dockerfile" "${g4sp4rz1nh0_path}"; then
+        message_error "Image build failed."
+        exit 1
+    fi
+    message_ok "Image ${g4sp4rz1nh0_docker_image} ready."
+}
+
+ensure_image(){
+    if ! docker image inspect "${g4sp4rz1nh0_docker_image}" > /dev/null 2>&1; then
+        build_image
+    fi
+}
+
+# Print the runtime summary screen emitted by the entry script (tips, stats
+# URL/credentials, endpoints, ...) as soon as it shows up in a container's
+# logs. Tor bootstrap keeps running in the background after this.
+# wait_for_summary <container_name> [state_function]
+wait_for_summary(){
+    local container="$1" waited=0 timeout="${g4sp4rz1nh0_docker_startup_timeout:-60}" state
+    while true; do
+        if docker logs "${container}" 2>&1 | grep -q ">> Tips:"; then
+            docker logs "${container}" 2>&1 | awk '/>> Tips:/{found=1} found'
+            return 0
+        fi
+        state="$(docker ps -a --filter "name=^/${container}$" --format '{{.State}}' 2>/dev/null | head -n 1)"
+        if [[ "${state}" != "running" ]]; then
+            message_error "Container '${container}' exited before it was ready. Last logs:"
+            docker logs --tail 40 "${container}" 2>&1
+            return 1
+        fi
+        if [[ "${waited}" -ge "${timeout}" ]]; then
+            message_info "Still starting after ${timeout}s — follow with: $0 --logs (or docker logs -f ${container})"
+            docker logs --tail 20 "${container}" 2>&1
+            return 0
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+}
+
+start_container(){
+    require_docker
+    local platform state
+    state="$(container_state)"
+    if [[ "${state}" == "running" ]]; then
+        message_error "Container '${g4sp4rz1nh0_docker_container}' is already running — use $0 --shutdown first."
+        exit 1
+    fi
+    if [[ -n "${state}" ]]; then
+        docker rm -f "${g4sp4rz1nh0_docker_container}" > /dev/null 2>&1
+    fi
+    ensure_image
+    platform="$(docker_platform)"
+
+    # Global array (not `local -a arr=(...)`): host may be bash 3.2.
+    _run_args=(run -d
+        --name "${g4sp4rz1nh0_docker_container}"
+        --platform "${platform}"
+        --init
+        --read-only
+        --tmpfs "/tmp:rw,size=${g4sp4rz1nh0_docker_tmpfs_size}"
+        --ulimit "nofile=${g4sp4rz1nh0_docker_nofile}:${g4sp4rz1nh0_docker_nofile}"
+        --cap-drop ALL
+        --security-opt no-new-privileges
+        -e "HAPROXY_LISTEN_ADDR=0.0.0.0"
+        -v "${g4sp4rz1nh0_path}:/opt/g4sp4rz1nh0:ro"
+        -p "${g4sp4rz1nh0_docker_host_address}:${haproxy_master_socks_port}:${haproxy_master_socks_port}"
+        -p "${g4sp4rz1nh0_docker_host_address}:${haproxy_master_proxy_port}:${haproxy_master_proxy_port}"
+        -p "${g4sp4rz1nh0_docker_host_address}:${haproxy_master_proxy_stat_port}:${haproxy_master_proxy_stat_port}")
+    if [[ -n "${g4sp4rz1nh0_docker_memory}" ]]; then
+        _run_args+=(--memory "${g4sp4rz1nh0_docker_memory}")
+    fi
+    _run_args+=("${g4sp4rz1nh0_docker_image}" --hold "$@")
+
+    if ! docker "${_run_args[@]}"; then
+        message_error "docker run failed."
+        exit 1
+    fi
+    message_ok "Container '${g4sp4rz1nh0_docker_container}' started."
+    wait_for_summary "${g4sp4rz1nh0_docker_container}"
+}
+
+shutdown_container(){
+    require_docker
+    local state
+    state="$(container_state)"
+    if [[ -z "${state}" ]]; then
+        return 0
+    fi
+    message_info "Stopping container '${g4sp4rz1nh0_docker_container}' (SIGTERM -> clean stop)..."
+    docker stop -t 20 "${g4sp4rz1nh0_docker_container}" > /dev/null 2>&1
+    docker rm -f "${g4sp4rz1nh0_docker_container}" > /dev/null 2>&1
+    message_ok "Container '${g4sp4rz1nh0_docker_container}' stopped and removed."
+}
+
+show_status(){
+    require_docker
+    docker ps -a --filter "name=^/${g4sp4rz1nh0_docker_container}$" \
+        --format 'table {{.Names}}\t{{.State}}\t{{.Status}}\t{{.Ports}}' 2>/dev/null
+}
+
+show_logs(){
+    require_docker
+    docker logs -f "${g4sp4rz1nh0_docker_container}"
+}
+
+# ---------------------------------------------------------------------------
+# Remote fleet (-r|--remote)
+# ---------------------------------------------------------------------------
+
+build_ssh_args(){
+    # Global array (bash 3.2: no local -a arrays with assignment)
+    _ssh_args=(-o BatchMode=yes -o ConnectTimeout=10)
+    [[ -n "${remote_ssh_key}" ]] && _ssh_args+=(-i "${remote_ssh_key}")
+}
+
+tunnel_bind_addr(){
+    case "$(uname -s)" in
+        Linux)
+            local gateway
+            gateway="$(docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}' 2>/dev/null | head -n 1)"
+            [[ -n "${gateway}" ]] || gateway="172.17.0.1"
+            printf '%s' "${gateway}"
+            ;;
+        *)
+            printf '%s' "127.0.0.1"
+            ;;
+    esac
+}
+
+container_upstream_host(){
+    case "$(uname -s)" in
+        Linux) tunnel_bind_addr ;;
+        *) printf '%s' "host.docker.internal" ;;
+    esac
+}
+
+parse_remote_tool_args(){
+    _remote_tool_args=()
+    local arg has_countries="no" has_instances="no" has_relay="no"
+    for arg in "$@"; do
+        case "${arg}" in
+            -r|--remote|-l|--local) continue ;;
+        esac
+        _remote_tool_args+=("${arg}")
+        case "${arg}" in
+            -c|--countries) has_countries="yes" ;;
+            -i|--instances) has_instances="yes" ;;
+            -re|--relay-enforcing) has_relay="yes" ;;
+        esac
+    done
+    if [[ "${has_countries}" != "yes" || "${has_instances}" != "yes" || "${has_relay}" != "yes" ]]; then
+        echo -e "Please inform -c|--countries, -i|--instances and -re|--relay-enforcing to start the remote fleet.\n" >&2
+        g4sp4rz1nh0_docker_usage >&2
+        exit 1
+    fi
+}
+
+build_remote_args_string(){
+    _remote_args_string=""
+    local arg
+    for arg in "${_remote_tool_args[@]}"; do
+        _remote_args_string+="$(printf '%q' "${arg}") "
+    done
+    _remote_args_string="${_remote_args_string}-l"
+}
+
+stop_remote_master(){
+    local state
+    state="$(remote_master_state)"
+    [[ -z "${state}" ]] && return 0
+    docker stop -t 20 "${remote_master_container}" > /dev/null 2>&1
+    docker rm -f "${remote_master_container}" > /dev/null 2>&1
+    return 0
+}
+
+stop_local_tunnels(){
+    local pidfile pid
+    [[ -d "${remote_state_dir}" ]] || return 0
+    for pidfile in "${remote_state_dir}"/tunnel_*.pid; do
+        [[ -s "${pidfile}" ]] || continue
+        pid="$(cat "${pidfile}" 2>/dev/null)"
+        [[ -n "${pid}" ]] && kill "${pid}" 2>/dev/null
+        rm -f "${pidfile}"
+    done
+    return 0
+}
+
+remote_up(){
+    require_tools
+    if [[ "${#remote_nodes[@]}" -eq 0 ]]; then
+        message_error "No remote_nodes configured in conf.d/g4sp4rz1nh0.conf (remote section)."
+        exit 1
+    fi
+    build_ssh_args
+    build_remote_args_string
+    ensure_image
+    mkdir -p "${remote_state_dir}" 2>/dev/null
+    stop_remote_master
+    stop_local_tunnels
+
+    local bind_addr upstream_host
+    bind_addr="$(tunnel_bind_addr)"
+    upstream_host="$(container_upstream_host)"
+    _upstream_socks=""
+    _upstream_http=""
+
+    local node index=0 start_log socks_port http_port local_socks local_http pid waited
+    for node in "${remote_nodes[@]}"; do
+        [[ -z "${node}" ]] && continue
+        index=$((index + 1))
+
+        message_info "Remote node ${index}: ${node} — ssh probe..."
+        if ! ssh "${_ssh_args[@]}" "${node}" "true" > /dev/null 2>&1; then
+            message_error "SSH failed for ${node}."
+            message_info "Clean up any already started nodes/tunnels with: $0 --shutdown"
+            exit 1
+        fi
+
+        message_info "Syncing repository to ${node}:${remote_repo_dir}..."
+        if ! ( tar -C "${g4sp4rz1nh0_path}" --exclude .git --exclude outputs -czf - . \
+               | ssh "${_ssh_args[@]}" "${node}" "mkdir -p '${remote_repo_dir}' && tar -xzf - -C '${remote_repo_dir}' && chmod +x '${remote_repo_dir}/g4sp4rz1nh0' '${remote_repo_dir}/g4sp4rz1nh0-docker'" ); then
+            message_error "Repository sync to ${node} failed."
+            exit 1
+        fi
+
+        start_log="${remote_state_dir}/node_${index}.start.log"
+        message_info "Starting g4sp4rz1nh0 stack on ${node} (local mode behind its host VPN)..."
+        if ! ssh "${_ssh_args[@]}" "${node}" "cd '${remote_repo_dir}' && ./g4sp4rz1nh0-docker --shutdown > /dev/null 2>&1; ./g4sp4rz1nh0-docker ${_remote_args_string}" > "${start_log}" 2>&1; then
+            message_error "Could not start the stack on ${node}. Last output:"
+            tail -n 20 "${start_log}"
+            exit 1
+        fi
+        grep -E '>>|proxy ' "${start_log}" | tail -n 8 | sed "s|^|    [${node}] |"
+        message_ok "Node ${index} (${node}) stack is up."
+
+        socks_port="${haproxy_master_socks_port}"
+        http_port="${haproxy_master_proxy_port}"
+        local_socks=$((remote_tunnel_socks_base_port + index - 1))
+        local_http=$((remote_tunnel_http_base_port + index - 1))
+
+        ssh "${_ssh_args[@]}" -N \
+            -L "${bind_addr}:${local_socks}:127.0.0.1:${socks_port}" \
+            -L "${bind_addr}:${local_http}:127.0.0.1:${http_port}" \
+            "${node}" >> "${remote_state_dir}/tunnel_${index}.log" 2>&1 &
+        pid=$!
+        disown 2>/dev/null
+        echo "${pid}" > "${remote_state_dir}/tunnel_${index}.pid"
+
+        waited=0
+        while ! port_is_in_use "${local_socks}" && [[ "${waited}" -lt 15 ]]; do
+            if ! kill -0 "${pid}" 2>/dev/null; then
+                message_error "SSH tunnel to ${node} died — see ${remote_state_dir}/tunnel_${index}.log"
+                exit 1
+            fi
+            sleep 1
+            waited=$((waited + 1))
+        done
+        if ! port_is_in_use "${local_socks}"; then
+            message_error "SSH tunnel to ${node} did not open local port ${bind_addr}:${local_socks}."
+            exit 1
+        fi
+        message_info "Tunnel to ${node} up: ${bind_addr}:${local_socks} (SOCKS), ${bind_addr}:${local_http} (HTTP)."
+
+        _upstream_socks="${_upstream_socks:+${_upstream_socks},}${upstream_host}:${local_socks}"
+        _upstream_http="${_upstream_http:+${_upstream_http},}${upstream_host}:${local_http}"
+    done
+
+    local platform
+    platform="$(docker_platform)"
+    _run_args=(run -d
+        --name "${remote_master_container}"
+        --platform "${platform}"
+        --init
+        --read-only
+        --tmpfs "/tmp:rw,size=${g4sp4rz1nh0_docker_tmpfs_size}"
+        --ulimit "nofile=${g4sp4rz1nh0_docker_nofile}:${g4sp4rz1nh0_docker_nofile}"
+        --cap-drop ALL
+        --security-opt no-new-privileges
+        -e "HAPROXY_LISTEN_ADDR=0.0.0.0"
+        -e "REMOTE_UPSTREAM_SOCKS=${_upstream_socks}"
+        -e "REMOTE_UPSTREAM_HTTP=${_upstream_http}"
+        -v "${g4sp4rz1nh0_path}:/opt/g4sp4rz1nh0:ro"
+        -p "${g4sp4rz1nh0_docker_host_address}:${haproxy_master_socks_port}:${haproxy_master_socks_port}"
+        -p "${g4sp4rz1nh0_docker_host_address}:${haproxy_master_proxy_port}:${haproxy_master_proxy_port}"
+        -p "${g4sp4rz1nh0_docker_host_address}:${haproxy_master_proxy_stat_port}:${haproxy_master_proxy_stat_port}")
+    if [[ -n "${g4sp4rz1nh0_docker_memory}" ]]; then
+        _run_args+=(--memory "${g4sp4rz1nh0_docker_memory}")
+    fi
+    _run_args+=("${g4sp4rz1nh0_docker_image}" --remote-master --hold)
+
+    message_info "Starting local HAProxy master container '${remote_master_container}'..."
+    if ! docker "${_run_args[@]}"; then
+        message_error "docker run for the remote master failed."
+        exit 1
+    fi
+    wait_for_summary "${remote_master_container}"
+}
+
+remote_configured(){
+    [[ "${#remote_nodes[@]}" -gt 0 ]] && return 0
+    [[ -d "${remote_state_dir}" ]] && return 0
+    [[ -n "$(remote_master_state)" ]] && return 0
+    return 1
+}
+
+remote_shutdown(){
+    require_tools
+    message_info "Stopping local remote master and tunnels..."
+    stop_remote_master
+    stop_local_tunnels
+    build_ssh_args
+    local node
+    for node in "${remote_nodes[@]}"; do
+        [[ -z "${node}" ]] && continue
+        message_info "Stopping g4sp4rz1nh0 on ${node}..."
+        if ! ssh "${_ssh_args[@]}" "${node}" "cd '${remote_repo_dir}' 2>/dev/null && ./g4sp4rz1nh0-docker --shutdown" > /dev/null 2>&1; then
+            message_error "Could not stop ${node} (ssh/repo unavailable) — continuing."
+        fi
+    done
+    rm -rf "${remote_state_dir}" 2>/dev/null
+    message_ok "Remote fleet stopped."
+}
+
+remote_status(){
+    require_tools
+    message_info "Local master container:"
+    docker ps -a --filter "name=^/${remote_master_container}$" \
+        --format 'table {{.Names}}\t{{.State}}\t{{.Status}}\t{{.Ports}}' 2>/dev/null
+
+    message_info "SSH tunnels:"
+    local pidfile pid
+    if [[ -d "${remote_state_dir}" ]]; then
+        for pidfile in "${remote_state_dir}"/tunnel_*.pid; do
+            [[ -s "${pidfile}" ]] || continue
+            pid="$(cat "${pidfile}" 2>/dev/null)"
+            if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
+                echo "  $(basename "${pidfile}" .pid): pid ${pid} alive"
+            else
+                echo "  $(basename "${pidfile}" .pid): dead"
+            fi
+        done
+    else
+        echo "  (no state dir ${remote_state_dir})"
+    fi
+
+    build_ssh_args
+    local node
+    for node in "${remote_nodes[@]}"; do
+        [[ -z "${node}" ]] && continue
+        message_info "Remote node ${node}:"
+        ssh "${_ssh_args[@]}" "${node}" "cd '${remote_repo_dir}' 2>/dev/null && ./g4sp4rz1nh0-docker --status" 2>&1 | sed 's/^/  /' | tail -n 3
+    done
+}
+
+# ---------------------------------------------------------------------------
+# Provisioning (--provision <plan|apply|output|configure|destroy>)
+# ---------------------------------------------------------------------------
+
+build_ansible_inventory(){
+    mkdir -p "${remote_state_dir}" 2>/dev/null
+    local inventory_file="${remote_state_dir}/ansible-inventory.ini"
+    echo "[g4sp4rz1nh0_nodes]" > "${inventory_file}"
+    local node host user port
+    for node in "${remote_nodes[@]}"; do
+        [[ -z "${node}" ]] && continue
+        host="${node}"
+        user=""
+        port=""
+        if [[ "${host}" == *@* ]]; then
+            user="${host%%@*}"
+            host="${host#*@}"
+        fi
+        if [[ "${host}" == *:* ]]; then
+            port="${host##*:}"
+            host="${host%%:*}"
+        fi
+        [[ -z "${user}" ]] && user="${provision_ansible_remote_user}"
+        [[ -z "${port}" ]] && port="22"
+        echo "${host} ansible_host=${host} ansible_user=${user} ansible_port=${port}" >> "${inventory_file}"
+    done
+    printf '%s' "${inventory_file}"
+}
+
+provision(){
+    local subcommand="$1"
+    local tf_dir="${g4sp4rz1nh0_path}/support/terraform"
+    local ansible_dir="${g4sp4rz1nh0_path}/support/ansible"
+
+    case "${subcommand}" in
+        plan|apply|output|destroy)
+            if ! command -v terraform > /dev/null 2>&1; then
+                message_error "'terraform' not found on PATH — install Terraform to provision VPS."
+                exit 1
+            fi
+            local tf_action="${subcommand}"
+            (
+                cd "${tf_dir}" || exit 1
+                export TF_VAR_server_name="${provision_server_name}"
+                export TF_VAR_server_count="${provision_server_count}"
+                export TF_VAR_location="${provision_hcloud_location}"
+                export TF_VAR_server_type="${provision_hcloud_server_type}"
+                export TF_VAR_image="${provision_hcloud_image}"
+                export TF_VAR_ssh_key_name="${provision_hcloud_ssh_key}"
+                export TF_VAR_allowed_ssh_cidrs="${provision_allowed_ssh_cidrs}"
+                if [[ "${tf_action}" == "plan" && -z "${HCLOUD_TOKEN:-}" ]]; then
+                    message_info "HCLOUD_TOKEN is not set — terraform plan needs it (export HCLOUD_TOKEN=...)."
+                fi
+                terraform "${tf_action}"
+            )
+            return $?
+            ;;
+        configure)
+            if ! command -v ansible-playbook > /dev/null 2>&1; then
+                message_error "'ansible-playbook' not found on PATH — install Ansible to configure the nodes."
+                exit 1
+            fi
+            if [[ "${#remote_nodes[@]}" -eq 0 ]]; then
+                message_error "No remote_nodes configured in conf.d/g4sp4rz1nh0.conf (remote section)."
+                exit 1
+            fi
+            local inventory_file
+            inventory_file="$(build_ansible_inventory)"
+            # Global array (bash 3.2: avoid local -a assignment).
+            _ansible_extra=()
+            if [[ -n "${remote_ssh_key}" ]]; then
+                _ansible_extra+=(-e "ansible_ssh_private_key_file=${remote_ssh_key}")
+            fi
+            (
+                cd "${ansible_dir}" || exit 1
+                ANSIBLE_HOST_KEY_CHECKING="${ANSIBLE_HOST_KEY_CHECKING:-False}" \
+                ansible-playbook -i "${inventory_file}" "${provision_ansible_playbook}" "${_ansible_extra[@]}"
+            )
+            return $?
+            ;;
+        *)
+            echo -e "Unknown --provision subcommand: ${yellow}${subcommand}${reset}\n" >&2
+            g4sp4rz1nh0_docker_usage >&2
+            exit 1
+            ;;
+    esac
+}
+
+if [[ $# -eq 0 ]]; then
+    g4sp4rz1nh0_docker_usage
+    exit 1
+fi
+
+case "$1" in
+    -h|--help)
+        g4sp4rz1nh0_docker_usage
+        exit 0
+        ;;
+    --provision)
+        if [[ -z "$2" ]]; then
+            echo -e "Provide a --provision subcommand (plan|apply|output|configure|destroy).\n" >&2
+            g4sp4rz1nh0_docker_usage >&2
+            exit 1
+        fi
+        provision "$2"
+        exit $?
+        ;;
+    --shutdown)
+        shutdown_container
+        if remote_configured; then
+            remote_shutdown
+        fi
+        exit 0
+        ;;
+    --status)
+        show_status
+        if remote_configured; then
+            remote_status
+        fi
+        exit 0
+        ;;
+    --logs)
+        show_logs
+        exit 0
+        ;;
+    --image-build)
+        build_image
+        exit 0
+        ;;
+    --image-rm)
+        if docker image inspect "${g4sp4rz1nh0_docker_image}" > /dev/null 2>&1; then
+            docker rmi "${g4sp4rz1nh0_docker_image}" || exit 1
+            message_ok "Image ${g4sp4rz1nh0_docker_image} removed."
+        else
+            message_info "Image ${g4sp4rz1nh0_docker_image} not found."
+        fi
+        exit 0
+        ;;
+esac
+
+# -r|--remote: remote fleet orchestration (same flag, no separate script).
+_remote_requested="no"
+for _arg in "$@"; do
+    case "${_arg}" in
+        -r|--remote) _remote_requested="yes" ;;
+    esac
+done
+unset _arg
+
+if [[ "${_remote_requested}" == "yes" ]]; then
+    parse_remote_tool_args "$@"
+    remote_up
+    exit $?
+fi
+
+start_container "$@"
+exit $?

@@ -9,6 +9,210 @@ Use it for yourself and take responsibility for your actions if you are using it
 
 If you have any doubts about how it works, go to the splitter page and read the documentation provided there or try to read the code generated here, as it has been modified to make it easier to read and make any modification simpler.</br>
 
+# Layout
+
+The project follows the same layout as the collector tool:
+
+```
+g4sp4rz1nh0            entry script (CLI, checks, dispatch)
+g4sp4rz1nh0-docker     host-side wrapper: local Docker run, -r remote fleet, --provision, --shutdown/--status
+Dockerfile             Debian image: tor, privoxy, haproxy, expect, iproute2, procps
+support/terraform/             Hetzner Cloud VPS creation (hcloud provider; token via HCLOUD_TOKEN)
+support/ansible/               node prep: Docker + host VPN + optional nftables kill switch
+conf.d/
+  g4sp4rz1nh0.conf     ALL configuration: colours/paths/runtime tree, defaults,
+                       docker (image/container/platform/bind addr/limits),
+                       remote (nodes/tunnels/master), provision (support/terraform + support/ansible),
+                       haproxy, privoxy, tor, countries, tor tuning
+functions/
+  utils.sh             banner, reset_vars, env overrides, port check, secrets, shell proxy
+  message.sh           message_info / message_ok / message_error
+  usage.sh             help output
+  menu.sh              CLI option registry + menu() + check_argument()
+  check_binaries.sh    dependency check
+  check_execution.sh   required parameters + conflicts
+  check_structure.sh   creates the runtime tree under /tmp/g4sp4rz1nh0
+  haproxy.sh           HAProxy config + lifecycle
+  tor.sh               TOR instances, relay selection, circuit renewal
+  privoxy.sh           Privoxy instances (HTTP -> TOR SOCKS5)
+  watchdog.sh          --paranoid country rotation (internal --country-rotation mode)
+  remote.sh            remote master (internal --remote-master mode: HAProxy only)
+  run.sh               orchestration, summary, hold (--hold), stop (--kill / --shutdown)
+sources/
+  torrc.sh             per-instance TOR config body
+  privoxy.sh           per-instance Privoxy config body
+  haproxy.sh           HAProxy config/backend/server bodies
+  tor_expect.sh        expect script body (ControlPort NEWNYM)
+```
+
+Runtime tree (created on every run, removed by `--kill`/`--shutdown`):
+`/tmp/g4sp4rz1nh0/` with `tor/`, `privoxy/`, `haproxy/`, `hidden_services/`,
+`startup.log`, `access.log`.
+
+# Usage (system)
+
+```
+./g4sp4rz1nh0 -i 2 -c 15 -re exit -l
+./g4sp4rz1nh0 -i 2 -c 5  -re speed -l -p
+./g4sp4rz1nh0 --kill            # ignores other options
+./g4sp4rz1nh0 --shutdown        # must be used alone
+```
+
+Browser/tool entry points (defaults, conf.d/g4sp4rz1nh0.conf): SOCKS
+`127.0.0.1:63535`, HTTP `127.0.0.1:63536`, HAProxy stats
+`http://127.0.0.1:63537/g4sp4rz1nh0_tor_status`.
+
+# Usage (Docker — recommended)
+
+The VPN stays on the HOST: the container uses Docker's default bridge, so its
+egress follows the host default route (the VPN). No VPN/NET_ADMIN/tun device
+inside the container; running inside Docker only needs the ports published on
+127.0.0.1 and `HAPROXY_LISTEN_ADDR=0.0.0.0` (passed by the wrapper).
+
+```
+./g4sp4rz1nh0-docker -i 2 -c 15 -re exit -l       # auto-builds image if missing, starts detached
+./g4sp4rz1nh0-docker -i 2 -c 5  -re speed -l -p
+./g4sp4rz1nh0-docker --shutdown                   # SIGTERM -> clean stop of TOR/Privoxy/HAProxy
+./g4sp4rz1nh0-docker --status
+./g4sp4rz1nh0-docker --logs
+./g4sp4rz1nh0-docker --image-build
+./g4sp4rz1nh0-docker --image-rm
+```
+
+The wrapper prints the runtime summary (endpoints, random stats credentials,
+country list) as soon as it appears in the container logs; the container runs
+in `--hold` mode (foreground while HAProxy lives) and traps SIGTERM/SIGINT to
+stop everything cleanly. Image/container/platform/host bind address/limits
+(tmpfs size, nofile, memory) all come from the docker section of
+`conf.d/g4sp4rz1nh0.conf`.
+
+# Usage (remote fleet — -r|--remote)
+
+Same wrapper, same flag — no extra script:
+
+```
+./g4sp4rz1nh0-docker -r -i 2 -c 5 -re exit [-p]   # deploy/start fleet + tunnels + local master
+./g4sp4rz1nh0-docker --status                      # local container + master/tunnels/nodes
+./g4sp4rz1nh0-docker --shutdown                    # local container + master/tunnels/nodes
+```
+
+Provisioning (support/terraform/ + support/ansible/, run from the same wrapper):
+
+```
+export HCLOUD_TOKEN=...                          # Hetzner Cloud API token
+./g4sp4rz1nh0-docker --provision plan
+./g4sp4rz1nh0-docker --provision apply           # creates the VPS (support/terraform/)
+./g4sp4rz1nh0-docker --provision output          # prints node_ips + remote_nodes_hint
+# paste remote_nodes_hint into remote_nodes=() in conf.d/g4sp4rz1nh0.conf
+# drop VPN configs in support/ansible/vpn_configs/<host>.ovpn|conf (see support/ansible/README.md)
+./g4sp4rz1nh0-docker --provision configure       # installs Docker + host VPN on each node
+./g4sp4rz1nh0-docker --provision destroy         # destroys the VPS (support/terraform/)
+```
+
+Configuration lives in the remote + provision sections of
+`conf.d/g4sp4rz1nh0.conf`: `remote_nodes` (SSH targets), `remote_repo_dir`,
+`remote_ssh_key`, tunnel base ports, state dir, master container,
+`remote_load_balancing_algorithm`, `provision_*` (server name/count, hcloud
+location/type/image/ssh key, allowed SSH CIDRs, ansible user/playbook).
+
+Each node is a Linux host with Docker installed and VPN configured ON THE HOST
+(full tunnel) — arranged by support/terraform + support/ansible or manually. Start flow:
+1. sync this repository to every node over SSH (`tar` over ssh);
+2. run `./g4sp4rz1nh0-docker <args> -l` on each node (local stack behind the
+   node's host VPN);
+3. open SSH local tunnels (`ssh -N -L`) to each node's 127.0.0.1:63535/63536
+   (node 1 -> 64535/64635, node 2 -> 64536/64636, ...);
+4. start a local HAProxy master container (`--remote-master`) fronting all
+   tunnel endpoints and print its summary.
+
+The operator gets the same entry points as local mode: SOCKS
+`127.0.0.1:63535`, HTTP `127.0.0.1:63536`, stats
+`http://127.0.0.1:63537/g4sp4rz1nh0_tor_status`. On Linux the SSH tunnels bind
+on the Docker bridge gateway IP (used as master upstream); on macOS/Docker
+Desktop they bind 127.0.0.1 and the master uses `host.docker.internal`.
+
+VPN is NOT part of the g4sp4rz1nh0 runtime: the VPN client (installed on the
+host by ansible or by you) and the host-level kill switch stay outside the
+container. Verify the exit IP/DNS before each engagement.
+
+# TOR opsec + speed defaults
+
+All values live in the `tor tuning (torrc directives)` section of
+`conf.d/g4sp4rz1nh0.conf` and are rendered per instance by
+`sources/torrc.sh`. The shipped defaults balance traffic-analysis resistance
+with responsive circuits; the container image ships TOR 0.4.9.x.
+
+Circuit lifecycle (rotation vs latency):
+- `NewCircuitPeriod 30`: consider a fresh circuit every 30s.
+- `MaxCircuitDirtiness 60`, jittered `shuf -i30-60` per instance: a stream
+  never reuses a circuit older than ~1 min while new circuits keep coming.
+  Lower (15-30) = more anti-correlation rotation, more circuit builds and
+  slower failures; Tor default 600 = longer-lived circuits, less noise.
+- `CircuitsAvailableTimeout 120` (TOR randomizes 120-240): keeps one idle,
+  pre-built circuit ready so a new stream does not wait for a build. Idle
+  circuits carry no data, so this costs little opsec.
+- `StrictNodes`: 1 by default and 0 in `-re speed` (TOR applies StrictNodes to
+  ExcludeNodes; entry/exit country enforcement still depends on relay
+  availability per country).
+
+Adaptive timeouts (fail fast on slow circuits = speed):
+- `CircuitBuildTimeout 60` + `LearnCircuitBuildTimeout 1`: TOR adapts the build
+  timeout to the fastest circuits observed on this host.
+- `CircuitStreamTimeout 20`: detaches a stalled stream from a slow circuit and
+  retries on another one sooner than TOR's internal schedule; `SocksTimeout`
+  is derived as `tor_circuit_stream_timeout + minimum_timeout` (= 50s).
+
+Traffic-analysis protection (opsec):
+- `ConnectionPadding auto` (negotiated with the guard) and
+  `ReducedConnectionPadding 0` = full connection padding.
+- Set `ConnectionPadding 0` / `ReducedConnectionPadding 1` only when raw
+  throughput matters more than padding protection (e.g. bulk file transfer).
+
+Guards and relay selection (opsec):
+- `UseEntryGuards 1` + `NumEntryGuards 0`: TOR consensus decides the guard
+  count (modern guard design) instead of pinning one guard.
+- `UseGuardFraction auto`, `EnforceDistinctSubnets 1`, `UseMicrodescriptors
+  auto`, `GeoIPExcludeUnknown 1` (unknown-country relays are excluded when
+  country constraints are set).
+- TOR defaults are kept (no override) for `LongLivedPorts`,
+  `NumDirectoryGuards`, `GuardLifetime`, `CircuitPriorityHalflife`,
+  `TrackHostExitsExpire` and `ConfluxEnabled auto` — consensus-tuned values
+  beat stale hardcoded ones (the original project pinned older values here).
+
+DNS-leak and local-leak protection (opsec):
+- `SafeSocks 1` + `TestSocks 1` (SOCKS4 / SOCKS5 without remote DNS rejected),
+  `ClientRejectInternalAddresses 1`, `AllowNonRFC953Hostnames 0`.
+- IPv4 only: `ClientUseIPv4 1`, `ClientUseIPv6 0` (matches the IPv4-only
+  host VPN/Docker egress; removes IPv6 side channels).
+- `SafeLogging 1`, `TruncateLogFile 1`, `DisableDebuggerAttachment 1`,
+  `NoExec 1`; `RejectPlaintextPorts` stays empty on purpose (black-box
+  pentest targets commonly listen on plaintext ports such as 80).
+  `WarnPlaintextPorts` still warns about plaintext-port use in the TOR log.
+
+Concurrency / throughput (speed):
+- `MaxClientCircuitsPending 1024`, `KeepalivePeriod 30` (keeps idle
+  circuits/connections warm behind NAT), `ConfluxClientUX latency`
+  (TOR >= 0.4.8; empty string omits the directive for older TOR or TOR's
+  default `throughput`). `OptimisticData` is always on in modern TOR (the
+  directive is obsolete/skipped on 0.4.9, so the template no longer emits
+  it), and the old `ClientBootstrapConsensus*Schedule` overrides were dropped
+  — TOR's current bootstrap defaults are already aggressive (initial delays
+  6s/0s/0s) and the schedule variants are deprecated.
+- HAProxy/Privoxy timeouts derive from `minimum_timeout` (30s) and
+  `tor_circuit_stream_timeout` (20s), so slow circuits are dropped before the
+  client hangs.
+- TOR logs a `[warn]` about excluding relays from all positions when country
+  enforcement (StrictNodes + ExcludeNodes) is active — that is expected in
+  this tool's design.
+
+Trading speed for more opsec (or the opposite):
+- More rotation: `tor_max_circuit_dirtiness="15"`, `tor_new_circuit_period="20"`.
+- More throughput: `tor_connection_padding="0"`,
+  `tor_reduced_connection_padding="1"`, `tor_conflux_client_ux="throughput"`,
+  `tor_max_circuit_dirtiness="120"`.
+- Validate a generated torrc after editing with:
+  `docker run --rm --entrypoint bash -v /tmp/g4sp4rz1nh0:/tmp/g4sp4rz1nh0 g4sp4rz1nh0:latest -c 'tor --verify-config -f /tmp/g4sp4rz1nh0/tor/tor1/tor_1.cfg'`.
+
 # References
 
 https://gitlab.torproject.org/legacy/trac/-/wikis/doc/TorPlusVPN</br>

@@ -1,0 +1,12 @@
+# terraform state / cache
+support/terraform/.terraform/
+support/terraform/.terraform.lock.hcl
+support/terraform/*.tfstate
+support/terraform/*.tfstate.*
+support/terraform/terraform.tfvars
+support/terraform/*.tfplan
+
+# ansible runtime (operator-supplied VPN configs and generated inventory)
+support/ansible/vpn_configs/*
+!support/ansible/vpn_configs/.gitkeep
+support/ansible/hosts.ini

@@ -1,0 +1,138 @@
+#!/bin/bash
+#############################################################
+# This file is an essential part of g4sp4rz1nh0's execution! #
+# And is responsible to get the functions:                  #
+#                                                           #
+#   * banner                                                #
+#   * reset_vars                                            #
+#   * check_port_available / port_is_in_use                 #
+#   * prepare_runtime_secrets / load_control_password       #
+#   * configure_shell_proxy                                 #
+#                                                           #
+#############################################################
+
+banner(){
+echo -e "\t                                                       "
+echo -e "\t                      .-.                              "
+echo -e "\t         heehee      /aa \_                            "
+echo -e "\t                   __\-  / )                 .-.       "
+echo -e "\t         .-.      (__/    /        haha    _/oo \      "
+echo -e "\t       _/ ..\       /     \               ( \U  /__    "
+echo -e "\t      ( \  u/__    /       \__             \/   ___)   "
+echo -e "\t       \    \__)   \_.-._._   )  .-.       /     \     "
+echo -e "\t       /     \             \`-\`  / ee\_    /       \_ "
+echo -e "\t    __/       \               __\  o/ )   \_.-.__   )  "
+echo -e "\t   (   _._.-._/     hoho     (___   \/           '-'   "
+echo -e "\t    '-'                        /     \                 "
+echo -e "\t    BOOOOOOO                 _/       \    teehee      "
+echo -e "\t                            (_____.-._/                "
+echo -e "\t                                                       "
+}
+
+# Always reset the variables to run the g4sp4rz1nh0
+reset_vars(){
+    unset countries countries_check
+    unset instances_per_country instances_check
+    unset relay_enforcing_mode relay_enforcing_check
+    unset infra_check kill_check watchdog_check renew_circuits_check
+    unset shutdown_check hold_check args_count
+    unset remote_master_check
+    unset load_balancing_algorithm haproxy_http_reuse
+    unset my_country_list
+    unset rand_pass tor_pass
+    unset tor_current_instance tor_current_socks_port tor_current_control_port
+    unset hidden_service_current_port torrc_strict_nodes tor_total_instances
+    unset privoxy_current_instance privoxy_current_port privoxy_current_tor_socks_port
+    unset next_port_available tor_expect_control_port
+}
+
+# apply_env_overrides — env > conf.d precedence for a small whitelist of
+# variables the host wrapper needs to change for containerized runs
+# (g4sp4rz1nh0-docker passes HAPROXY_LISTEN_ADDR=0.0.0.0 so the published
+# ports reach HAProxy; tor/privoxy keep listening on 127.0.0.1 inside the
+# container). Bash 3.2-safe indirect expansion.
+apply_env_overrides(){
+    local _var _upper _value
+    for _var in haproxy_listen_addr remote_upstream_socks remote_upstream_http; do
+        _upper="$(printf '%s' "${_var}" | tr '[:lower:]' '[:upper:]')"
+        _value="${!_upper}"
+        if [[ -n "${_value}" ]]; then
+            printf -v "${_var}" '%s' "${_value}"
+        fi
+    done
+}
+
+# port_is_in_use — true when the port already has a listening socket.
+# Uses ss (iproute2, present on modern Linux) and falls back to netstat
+# (macOS / older images). Avoids piping netstat into `grep -q` inside
+# `[[ $(...) ]]` — grep -q prints nothing, so the old check was always false.
+port_is_in_use(){
+    local port="$1"
+    if command -v ss > /dev/null 2>&1; then
+        ss -H -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${port}$"
+    elif command -v lsof > /dev/null 2>&1; then
+        # macOS: netstat -an no longer lists LISTEN sockets on newer releases;
+        # lsof is the reliable listener check there.
+        lsof -nP -iTCP:"${port}" -sTCP:LISTEN > /dev/null 2>&1
+    else
+        netstat -an 2>/dev/null | grep -E 'LISTEN' | awk '{print $4}' | grep -qE "[:.]${port}$"
+    fi
+}
+
+# check_port_available <port> — walks up from <port> until it finds one with
+# no listening socket and stores it in next_port_available.
+check_port_available(){
+    local request_port="$1"
+    while port_is_in_use "${request_port}"; do
+        request_port=$((request_port + 1))
+    done
+    next_port_available="${request_port}"
+}
+
+# load_control_password — loads the plaintext TOR control password created by
+# the parent run. The --country-rotation helper needs it to regenerate a
+# tor_expect.exp that authenticates against the HashedControlPassword already
+# present in the torrc.
+load_control_password(){
+    if [[ -s "${g4sp4rz1nh0_control_password_file}" ]]; then
+        rand_pass="$(cat "${g4sp4rz1nh0_control_password_file}")"
+    else
+        message_error "Control password file ${g4sp4rz1nh0_control_password_file} not found — cannot write TOR expect scripts."
+        exit 1
+    fi
+}
+
+# prepare_runtime_secrets — creates (once per execution) the random control
+# password, persists it 600 next to the runtime tree and hashes it for the
+# torrc HashedControlPassword lines.
+prepare_runtime_secrets(){
+    if [[ ! -s "${g4sp4rz1nh0_control_password_file}" ]]; then
+        ( umask 077 ; dd if=/dev/urandom bs=40 count=1 2>/dev/null | base64 | tr -d '\n' > "${g4sp4rz1nh0_control_password_file}" )
+        chmod 600 "${g4sp4rz1nh0_control_password_file}"
+    fi
+    rand_pass="$(cat "${g4sp4rz1nh0_control_password_file}")"
+    tor_pass="$("${tor_path}" --hash-password "${rand_pass}" 2>/dev/null | grep '^16:')"
+    if [[ -z "${tor_pass}" ]]; then
+        message_error "Could not generate the TOR hashed control password (${tor_path} --hash-password failed)."
+        exit 1
+    fi
+}
+
+# configure_shell_proxy — exports the HAProxy HTTP proxy in the user's bashrc.
+# Not wired to any CLI option yet (kept from the original script; fixed the
+# hardcoded /home path and the https_proxy scheme).
+configure_shell_proxy(){
+    local bashrc_file="${HOME}/.bashrc"
+    local tmp_bashrc="${bashrc_file}.g4sp4rz1nh0.tmp"
+    grep -Ev "Proxies.*TOR|no_proxy|all_proxy|http_proxy|https_proxy|ftp_proxy|rsync_proxy" "${bashrc_file}" > "${tmp_bashrc}" 2>/dev/null
+    {
+        echo "# Proxies TOR"
+        echo "export no_proxy=${tor_do_not_proxy}"
+        echo "export all_proxy=http://127.0.0.1:${haproxy_master_proxy_port}"
+        echo "export http_proxy=http://127.0.0.1:${haproxy_master_proxy_port}"
+        echo "export https_proxy=http://127.0.0.1:${haproxy_master_proxy_port}"
+        echo "export ftp_proxy=http://127.0.0.1:${haproxy_master_proxy_port}"
+        echo "export rsync_proxy=http://127.0.0.1:${haproxy_master_proxy_port}"
+    } >> "${tmp_bashrc}"
+    mv -f "${tmp_bashrc}" "${bashrc_file}"
+}

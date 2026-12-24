@@ -1,0 +1,208 @@
+#!/bin/bash
+#############################################################
+# TOR lifecycle for g4sp4rz1nh0                             #
+#                                                           #
+# This file is an essential part of g4sp4rz1nh0's execution!#
+# And is responsible to get the functions:                  #
+#                                                           #
+#   * init_tor_runtime_vars                                 #
+#   * countries_excluding / tor_relay_lines                 #
+#   * select_random_countries                               #
+#   * start_tor_per_country / start_tor_instances           #
+#   * create_tor_instance_config / create_tor_expect_script #
+#   * run_circuit_renewal_loop                              #
+#   * wait_tor_instances_ready                              #
+#                                                           #
+#############################################################
+
+init_tor_runtime_vars(){
+    tor_current_instance=0
+    tor_current_socks_port="${start_socks_port}"
+    tor_current_control_port="${start_control_port}"
+    hidden_service_current_port="${start_hidden_service_port}"
+    : > "${tor_instances_running_list}"
+}
+
+# countries_excluding <country> — accepted_countries minus <country>, still
+# comma-separated in the "{CC}" form. Built line by line so the last entry in
+# the list (which has no trailing comma) is removed as reliably as the others.
+countries_excluding(){
+    local exclude="$1"
+    printf '%s\n' "${accepted_countries}" | tr ',' '\n' | grep -vxF "${exclude}" | paste -sd, -
+}
+
+# tor_relay_lines <country> — prints the EntryNodes/ExitNodes/ExcludeNodes
+# directives for the configured relay_enforcing_mode. Shared by the initial
+# instance config and the --country-rotation watchdog, so both paths always
+# produce the same relay selection.
+tor_relay_lines(){
+    local country="$1"
+    local accepted_others
+    accepted_others="$(countries_excluding "${country}")"
+    case "${relay_enforcing_mode}" in
+        entry)
+            echo "EntryNodes ${country}"
+            echo "ExitNodes ${accepted_others}"
+            echo "ExcludeNodes ${blacklist_countries}"
+            ;;
+        exit)
+            echo "EntryNodes ${accepted_others}"
+            echo "ExitNodes ${country}"
+            echo "ExcludeNodes ${blacklist_countries}"
+            ;;
+        speed)
+            echo "EntryNodes ${country}"
+            echo "ExitNodes ${country}"
+            echo "ExcludeNodes ${blacklist_countries},${accepted_others}"
+            ;;
+        *)
+            message_error "Invalid relay enforcing mode: ${relay_enforcing_mode}"
+            return 1
+            ;;
+    esac
+}
+
+# select_random_countries — picks countries_count distinct random countries
+# from accepted_countries and stores them (one per line) in my_country_list.
+select_random_countries(){
+    local selected selected_count
+    selected="$(printf '%s\n' "${accepted_countries}" | tr ',' '\n' | shuf | head -n "${countries}")"
+    selected_count="$(printf '%s\n' "${selected}" | grep -c .)"
+    if [[ "${selected_count}" -lt "${countries}" ]]; then
+        message_error "It is not possible to select ${countries} different countries from accepted_countries (${selected_count} available)."
+        exit 1
+    fi
+    my_country_list="${selected}"
+}
+
+start_tor_per_country(){
+    if [[ -z "${my_country_list}" ]]; then
+        message_error "Your my_country_list is empty! You should define the list of country codes to be used."
+        exit 1
+    fi
+    local country_code
+    for country_code in ${my_country_list}; do
+        current_country="${country_code}"
+        message_info "Starting (${instances_per_country}) TOR instances enforcing the (${relay_enforcing_mode}) in the COUNTRY: ${current_country}"
+        start_tor_instances
+    done
+}
+
+create_tor_instance_config(){
+    local cfg_path="$1" country="$2"
+    # speed mode relaxes StrictNodes so TOR can fall back when a country lacks
+    # enough relays; the directive is written per instance instead of
+    # rewriting conf.d/functions.conf (the old script mutated its own config
+    # file with sed on every run).
+    torrc_strict_nodes="1"
+    [[ "${relay_enforcing_mode}" == "speed" ]] && torrc_strict_nodes="0"
+    tor_relay_lines "${country}" > "${cfg_path}" || return 1
+    torrc_config_body >> "${cfg_path}" || return 1
+}
+
+# create_tor_expect_script <instance> <control_port>
+create_tor_expect_script(){
+    local instance="$1" control_port="$2"
+    local expect_path="${tor_dir_temp_files}/tor${instance}/tor_expect.exp"
+    tor_expect_control_port="${control_port}"
+    mkdir -p "${tor_dir_temp_files}/tor${instance}" 2>/dev/null
+    tor_expect_body > "${expect_path}" || return 1
+    chmod 700 "${expect_path}"
+}
+
+start_tor_instances(){
+    local i cfg_path pid
+    for i in $(seq "${instances_per_country}"); do
+        # Setting the current instance
+        tor_current_instance=$((tor_current_instance + 1))
+
+        # Check if the port is available and adjust if another program is
+        # already using the current port
+        tor_current_socks_port=$((tor_current_socks_port + 1))
+        check_port_available "${tor_current_socks_port}"
+        tor_current_socks_port="${next_port_available}"
+
+        tor_current_control_port=$((tor_current_control_port + 1))
+        check_port_available "${tor_current_control_port}"
+        tor_current_control_port="${next_port_available}"
+
+        hidden_service_current_port=$((hidden_service_current_port + 1))
+        check_port_available "${hidden_service_current_port}"
+        hidden_service_current_port="${next_port_available}"
+
+        mkdir -p "${hidden_service_path}${tor_current_instance}" 2>/dev/null
+        [[ -n "${user_id}" ]] && chown -R "${user_id}" "${hidden_service_path}${tor_current_instance}" 2>/dev/null
+        chmod -R 700 "${hidden_service_path}${tor_current_instance}"
+
+        mkdir -p "${tor_dir_temp_files}/tor${tor_current_instance}" 2>/dev/null
+        chmod 700 "${tor_dir_temp_files}/tor${tor_current_instance}"
+        cfg_path="${tor_dir_temp_files}/tor${tor_current_instance}/tor_${tor_current_instance}.cfg"
+        if ! create_tor_instance_config "${cfg_path}" "${current_country}"; then
+            message_error "Did not possible create the ${cfg_path} file"
+            exit 1
+        fi
+        create_tor_expect_script "${tor_current_instance}" "${tor_current_control_port}"
+
+        # HAProxy backend server line for this instance
+        add_haproxy_tor_server "${tor_current_instance}" "${tor_current_socks_port}"
+
+        # Firing up: execute the tor instance and put it in the background
+        "${tor_path}" -f "${cfg_path}" > /dev/null 2>&1 &
+        disown 2>/dev/null
+        sleep 2
+        pid="$(cat "${tor_dir_temp_files}/tor${tor_current_instance}/tor${tor_current_instance}.pid" 2>/dev/null)"
+        printf '_%s,%s,%s,%s\n' "${pid}" "${tor_current_instance}" "${current_country}" "${cfg_path}" >> "${tor_instances_running_list}"
+    done
+}
+
+# run_circuit_renewal_loop — internal mode (--renew-circuits): infinite loop
+# that sends NEWNYM to every instance's ControlPort via its expect script,
+# in random order, 10s apart. Replaces the generated force_new_circuit.sh.
+run_circuit_renewal_loop(){
+    local total_instances=0
+    if [[ -s "${tor_instances_running_list}" ]]; then
+        total_instances="$(wc -l < "${tor_instances_running_list}" | awk '{print $1}')"
+    fi
+    sleep "${total_instances}"
+    local expect_file expect_files
+    while :; do
+        expect_files="$(find "${tor_dir_temp_files}" -name 'tor_expect.exp' 2>/dev/null | shuf)"
+        for expect_file in ${expect_files}; do
+            expect "${expect_file}" > /dev/null 2>&1
+            sleep 10
+        done
+        # No expect scripts (yet): wait a beat instead of busy-looping.
+        [[ -z "${expect_files}" ]] && sleep 10
+    done
+}
+
+wait_tor_instances_ready(){
+    local ready=0
+    local count_time="${tor_total_instances}"
+    local position=$(( countries + 40 ))
+    while [[ "${ready}" -lt "${tor_total_instances}" ]]; do
+        ready=$(grep -l 'Bootstrapped 100%' "${tor_dir_temp_files}"/tor*/"${tor_logname}"* 2>/dev/null | wc -l | awk '{print $1}')
+        tput cup "${position}" 0 2>/dev/null
+        echo -n "We have (${ready}) TOR instances READY to be used from total of (${tor_total_instances}) requested instances. Please wait... "
+        # Check BEFORE sleeping/counting: all ready on this poll means done
+        # (the old order decremented the countdown and "released" even when
+        # ready == total on the very first check).
+        [[ "${ready}" -ge "${tor_total_instances}" ]] && break
+        sleep 3
+        count_time=$((count_time - 1))
+        if [[ "${count_time}" -le 0 ]]; then
+            if [[ "${release_tor_instance_ready_count}" == "yes" ]]; then
+                echo -e "Stopped!\n"
+                message_info "We release the count of TOR instance to can use the others nodes."
+                message_info "The incomplete boot process of TOR instance, probably will be reloaded."
+                break
+            else
+                echo "Fail!"
+                message_error "It was not possible to initialize all the instances of TOR, ending the execution of g4sp4rz1nh0."
+                stop_g4sp4rz1nh0
+                exit 1
+            fi
+        fi
+    done
+    [[ "${count_time}" -ne 0 ]] && echo "Done!"
+}

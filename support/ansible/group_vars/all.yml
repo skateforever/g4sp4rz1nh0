@@ -1,0 +1,13 @@
+# Defaults for every g4sp4rz1nh0 remote node. Override per host with
+# support/ansible/host_vars/<inventory_hostname>.yml (<host> = host part of the entry
+# in remote_nodes, e.g. "203.0.113.10" or "vps1.example.com").
+vpn_type: "openvpn"          # none | openvpn | wireguard
+# VPN client config supplied by you (gitignored):
+#   openvpn   -> support/ansible/vpn_configs/<host>.ovpn  -> /etc/openvpn/g4sp4rz1nh0.conf
+#   wireguard -> support/ansible/vpn_configs/<host>.conf  -> /etc/wireguard/wg0.conf
+# Host-level kill switch (OUTPUT + FORWARD, keeps SSH + Docker working).
+# Enable only after the VPN is confirmed up; requires the three vars below.
+killswitch_enabled: false
+vpn_endpoint_ip: ""
+vpn_endpoint_port: ""
+vpn_interface: "tun0"
