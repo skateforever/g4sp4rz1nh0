@@ -83,8 +83,11 @@ Browser/tool entry points (defaults, conf.d/g4sp4rz1nh0.conf): SOCKS
 # Host-facing endpoints (collector / other tools / proxychains)
 
 The Docker wrapper publishes both proxy protocols on
-`g4sp4rz1nh0_docker_host_address` (default `0.0.0.0`, i.e. every host
-interface/IP, so any tool on the host can use it):
+`g4sp4rz1nh0_docker_host_address` (default `127.0.0.1`, loopback only — host
+tools use 127.0.0.1 directly). To publish on the host IP/LAN/VPN or make it
+reachable from collector containers, set it to `0.0.0.0` (every host
+interface) or a specific host/VPN IP; combine with nftables/firewall rules to
+restrict who can connect:
 
 - HTTP proxy:   `http://<host>:63536`
 - SOCKS5 proxy: `socks5h://<host>:63535` (also `socks5://`)
@@ -111,12 +114,12 @@ On every start (and with `./g4sp4rz1nh0-docker --proxychains`) the wrapper:
   SOCKS5 63535). Use it directly on the host: `proxychains4 <command>` (or
   `proxychains4 -f ~/.proxychains/proxychains.conf <command>`).
 
-Note: binding `0.0.0.0` exposes the proxies to everything reachable on the
-host interfaces; keep the host behind the VPN/firewall or set
-`g4sp4rz1nh0_docker_host_address="127.0.0.1"` to restrict to loopback.
-Remote-fleet nodes are always started with loopback-only binds
-(`G4SP4RZ1NH0_BIND_ADDRESS=127.0.0.1`); only the operator-side master is
-published per this config.
+Note: `127.0.0.1` keeps the proxies host-loopback only. Setting
+`g4sp4rz1nh0_docker_host_address="0.0.0.0"` exposes them to everything
+reachable on the host interfaces (keep the host behind the VPN/firewall and
+restrict with nftables if needed). Remote-fleet nodes are always started with
+loopback-only binds (`G4SP4RZ1NH0_BIND_ADDRESS=127.0.0.1`); only the
+operator-side master is published per this config.
 
 # P2 runtime hardening
 
