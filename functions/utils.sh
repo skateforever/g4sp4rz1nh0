@@ -46,6 +46,22 @@ reset_vars(){
     unset next_port_available tor_expect_control_port
 }
 
+# g4sp4rz1nh0_advertise_address — reachable IP:host to print/use in client
+# configs for the published proxy endpoints. Explicit
+# g4sp4rz1nh0_docker_proxy_address wins; otherwise the bind address, except
+# wildcard 0.0.0.0/:: which displays as 127.0.0.1 (host loopback works when
+# published on every interface; set the proxy address for containers/LAN).
+g4sp4rz1nh0_advertise_address(){
+    local addr="${g4sp4rz1nh0_docker_proxy_address:-}"
+    if [[ -z "${addr}" ]]; then
+        addr="${g4sp4rz1nh0_docker_host_address:-${haproxy_listen_addr}}"
+        case "${addr}" in
+            0.0.0.0|'::'|'') addr="127.0.0.1" ;;
+        esac
+    fi
+    printf '%s' "${addr}"
+}
+
 # apply_env_overrides — env > conf.d precedence for a small whitelist of
 # variables the host wrapper needs to change for containerized runs
 # (g4sp4rz1nh0-docker passes HAPROXY_LISTEN_ADDR=0.0.0.0 so the published
@@ -53,7 +69,7 @@ reset_vars(){
 # container). Bash 3.2-safe indirect expansion.
 apply_env_overrides(){
     local _var _upper _value
-    for _var in haproxy_listen_addr dns_lb_listen_addr remote_upstream_socks remote_upstream_http; do
+    for _var in haproxy_listen_addr dns_lb_listen_addr dns_lb_advertise_port remote_upstream_socks remote_upstream_http g4sp4rz1nh0_docker_proxy_address; do
         _upper="$(printf '%s' "${_var}" | tr '[:lower:]' '[:upper:]')"
         _value="${!_upper}"
         if [[ -n "${_value}" ]]; then

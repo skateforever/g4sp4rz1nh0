@@ -16,7 +16,8 @@
 # periodic --status-loop helper): endpoints, stats credentials and the current
 # TOR instances/countries from the runtime state files.
 show_runtime_status(){
-    local advertise_addr="${g4sp4rz1nh0_docker_host_address:-${haproxy_listen_addr}}"
+    local advertise_addr
+    advertise_addr="$(g4sp4rz1nh0_advertise_address)"
     local enforce_mode="${relay_enforcing_mode}"
     [[ -z "${enforce_mode}" && -s "${tor_relay_enforcing_mode_file}" ]] && enforce_mode="$(cat "${tor_relay_enforcing_mode_file}" 2>/dev/null)"
     if [[ ! -s "${tor_instances_running_list}" ]]; then
@@ -34,7 +35,7 @@ show_runtime_status(){
         echo "Random Password: $(cat "${g4sp4rz1nh0_control_password_file}" 2>/dev/null)"
     fi
     if [[ "${dns_lb_enabled}" == "yes" ]]; then
-        echo "DNS LB         : ${advertise_addr}:${dns_lb_port} (udp/tcp)"
+        echo "DNS LB         : ${advertise_addr}:${dns_lb_advertise_port:-${dns_lb_port}} (udp/tcp)"
     fi
     echo "TOR enforce    : ${enforce_mode:-unknown}"
     echo "------------------------------------------------------------"
@@ -111,7 +112,8 @@ show_g4sp4rz1nh0_summary(){
     # Address printed to the operator for the proxy endpoints: inside the
     # container HAProxy must bind 0.0.0.0, but the user reaches it through the
     # host-published address (g4sp4rz1nh0_docker_host_address in conf).
-    local advertise_addr="${g4sp4rz1nh0_docker_host_address:-${haproxy_listen_addr}}"
+    local advertise_addr
+    advertise_addr="$(g4sp4rz1nh0_advertise_address)"
 
     message_info "Tips:"
     echo "     1) Wait until all yours (${tor_total_instances}) requested TOR instances be ready."
@@ -128,7 +130,7 @@ show_g4sp4rz1nh0_summary(){
     echo "          3.2) Socks proxy socks5://${advertise_addr}:${haproxy_master_socks_port} in your web browser and enjoy!" | tee -a "${g4sp4rz1nh0_access_log}"
     echo "     4) Proxychains config: ${g4sp4rz1nh0_dir_temp_files}/proxychains.conf"
     if [[ "${dns_lb_enabled}" == "yes" ]]; then
-        echo "     5) DNS load balancer (dnsdist): ${advertise_addr}:${dns_lb_port} udp/tcp (point dig: dig @${advertise_addr} -p ${dns_lb_port} example.com)"
+        echo "     5) DNS load balancer (dnsdist): ${advertise_addr}:${dns_lb_advertise_port:-${dns_lb_port}} udp/tcp (point dig: dig @${advertise_addr} -p ${dns_lb_advertise_port:-${dns_lb_port}} example.com)"
     fi
     echo " "
     echo "=============================================================================================================="

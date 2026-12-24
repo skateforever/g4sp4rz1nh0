@@ -78,7 +78,45 @@ not `none`.
 Browser/tool entry points (defaults, conf.d/g4sp4rz1nh0.conf): SOCKS
 `127.0.0.1:63535`, HTTP `127.0.0.1:63536`, HAProxy stats
 `http://127.0.0.1:63537/g4sp4rz1nh0_tor_status`, DNS load balancer
-`127.0.0.1:5353` (UDP/TCP, dnsdist; see below).
+`127.0.0.1:5353` (UDP/TCP, dnsdist; published on host port `15353` in Docker).
+
+# Host-facing endpoints (collector / other tools / proxychains)
+
+The Docker wrapper publishes both proxy protocols on
+`g4sp4rz1nh0_docker_host_address` (default `0.0.0.0`, i.e. every host
+interface/IP, so any tool on the host can use it):
+
+- HTTP proxy:   `http://<host>:63536`
+- SOCKS5 proxy: `socks5h://<host>:63535` (also `socks5://`)
+- Stats:        `http://<host>:63537/g4sp4rz1nh0_tor_status`
+- DNS LB:       `<host>:15353` UDP/TCP (`dns_lb_host_port`, published from the
+  container's 5353; 15353 avoids the host mDNS/avahi socket on 5353)
+
+Addresses printed in summaries/status and written into client files come from
+`g4sp4rz1nh0_advertise_address`: `g4sp4rz1nh0_docker_proxy_address` when set,
+otherwise the bind address (`0.0.0.0` displays as `127.0.0.1`). Set
+`g4sp4rz1nh0_docker_proxy_address` to the host LAN/VPN IP (or
+`host.docker.internal` on Docker Desktop) when collector or other containers
+outside the host namespace must reach the published ports. Env overrides:
+`G4SP4RZ1NH0_BIND_ADDRESS`, `G4SP4RZ1NH0_PROXY_ADDRESS`,
+`G4SP4RZ1NH0_PROXYCHAINS_TYPE`.
+
+On every start (and with `./g4sp4rz1nh0-docker --proxychains`) the wrapper:
+
+- prints the host-facing HTTP/SOCKS5/stats/DNS endpoints and an `export
+  http_proxy/...` snippet for collector/other tools;
+- writes the HOST-side proxychains-ng config to `proxychains_file`
+  (`~/.proxychains/proxychains.conf`) pointing at the published host
+  `IP:PORT` (`host_proxychains_type="http"` -> HTTP 63536; `"socks5"` ->
+  SOCKS5 63535). Use it directly on the host: `proxychains4 <command>` (or
+  `proxychains4 -f ~/.proxychains/proxychains.conf <command>`).
+
+Note: binding `0.0.0.0` exposes the proxies to everything reachable on the
+host interfaces; keep the host behind the VPN/firewall or set
+`g4sp4rz1nh0_docker_host_address="127.0.0.1"` to restrict to loopback.
+Remote-fleet nodes are always started with loopback-only binds
+(`G4SP4RZ1NH0_BIND_ADDRESS=127.0.0.1`); only the operator-side master is
+published per this config.
 
 # P2 runtime hardening
 
