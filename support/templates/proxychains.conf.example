@@ -1,0 +1,19 @@
+# g4sp4rz1nh0 — example proxychains-ng config
+# Two generated variants exist:
+#  1) Runtime copy inside the stack (entry script): /tmp/g4sp4rz1nh0/proxychains.conf
+#     (fires the master HTTP port on 127.0.0.1, as below).
+#  2) HOST-side config written by g4sp4rz1nh0-docker at stack start and by
+#     `g4sp4rz1nh0-docker --proxychains`: ~/.proxychains/proxychains.conf
+#     (proxychains_file), pointing at the published host IP:PORT
+#     (g4sp4rz1nh0_docker_proxy_address / G4SP4RZ1NH0_PROXY_ADDRESS).
+#     host_proxychains_type="http" -> master HTTP port 63536
+#     host_proxychains_type="socks5" -> master SOCKS5 port 63535 (replace the
+#     last line with: socks5 127.0.0.1 63535)
+# Usage on host: proxychains4 <command>  (or proxychains4 -f <file> <command>)
+
+strict_chain
+proxy_dns
+tcp_read_time_out 15
+tcp_connect_time_out 15
+[ProxyList]
+http 127.0.0.1 63536
