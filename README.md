@@ -46,7 +46,7 @@ sources/
 ```
 
 Runtime tree (created on every run, removed by `--kill`/`--shutdown`):
-`/tmp/g4sp4rz1nh0/` with `tor/`, `privoxy/`, `haproxy/`, `hidden_services/`,
+`/tmp/g4sp4rz1nh0/` with `tor/`, `privoxy/`, `haproxy/`,
 `startup.log`, `access.log`.
 
 # Usage (system)
@@ -54,9 +54,23 @@ Runtime tree (created on every run, removed by `--kill`/`--shutdown`):
 ```
 ./g4sp4rz1nh0 -i 2 -c 15 -re exit -l
 ./g4sp4rz1nh0 -i 2 -c 5  -re speed -l -p
+./g4sp4rz1nh0 -i 2 -c 5  -re none -l
 ./g4sp4rz1nh0 --kill            # ignores other options
 ./g4sp4rz1nh0 --shutdown        # must be used alone
 ```
+
+`-re` modes: `entry` (country = EntryNodes, other exit countries as
+ExitNodes), `exit` (country = ExitNodes, other entry countries as
+EntryNodes), `speed` (same country for entry and exit) and `none` (no country
+enforced: EntryNodes/ExitNodes use `accepted_countries`). `entry`, `exit` and
+`speed` pick the enforced country from `entry_countries`, `exit_countries` and
+`accepted_countries` respectively (all shipped as the verified guard+exit set).
+
+`-p|--paranoid` country rotation gives each instance its own random lifetime
+between `keep_same_country_for_at_least` and `change_country_interval`
+(170-200s default) and rotates one instance at a time; it only starts when
+`my_country_list` is `RANDOM`, more than 5 countries are in use and mode is
+not `none`.
 
 Browser/tool entry points (defaults, conf.d/g4sp4rz1nh0.conf): SOCKS
 `127.0.0.1:63535`, HTTP `127.0.0.1:63536`, HAProxy stats
@@ -160,7 +174,7 @@ Adaptive timeouts (fail fast on slow circuits = speed):
   timeout to the fastest circuits observed on this host.
 - `CircuitStreamTimeout 20`: detaches a stalled stream from a slow circuit and
   retries on another one sooner than TOR's internal schedule; `SocksTimeout`
-  is derived as `tor_circuit_stream_timeout + minimum_timeout` (= 50s).
+  is derived as `tor_circuit_stream_timeout + minimum_timeout` (= 35s).
 
 Traffic-analysis protection (opsec):
 - `ConnectionPadding auto` (negotiated with the guard) and
@@ -198,9 +212,15 @@ Concurrency / throughput (speed):
   it), and the old `ClientBootstrapConsensus*Schedule` overrides were dropped
   — TOR's current bootstrap defaults are already aggressive (initial delays
   6s/0s/0s) and the schedule variants are deprecated.
-- HAProxy/Privoxy timeouts derive from `minimum_timeout` (30s) and
-  `tor_circuit_stream_timeout` (20s), so slow circuits are dropped before the
-  client hangs.
+- HAProxy/Privoxy timeouts derive from `minimum_timeout` (15s),
+  `tor_circuit_stream_timeout` (20s) and `haproxy_master_client_timeout`
+  (60s), so slow circuits are dropped before the client hangs. `retries` is
+  10 (was 1000): the TCP SOCKS backend and the HTTP backend only retry
+  connection failures, and `http-request disable-l7-retry if METH_POST` stops
+  HAProxy from replaying POST requests across instances (no duplicated
+  exploits/requests on the target). Health checks use separate rise/interval
+  values for SOCKS (layer4, rise 10 at 2s) and Privoxy HTTP (layer7, rise 3
+  at 12s).
 - TOR logs a `[warn]` about excluding relays from all positions when country
   enforcement (StrictNodes + ExcludeNodes) is active — that is expected in
   this tool's design.
@@ -216,7 +236,3 @@ Trading speed for more opsec (or the opposite):
 # References
 
 https://gitlab.torproject.org/legacy/trac/-/wikis/doc/TorPlusVPN</br>
-https://roll.urown.net/server/tor/tor-hidden-service.html</br>
-https://hackernoon.com/setting-up-a-tor-hidden-service-a-how-to-guide-zs1s3yoy</br>
-https://blog.rootshell.be/2011/03/30/escaping-censure-with-tor-hidden-services/</br>
-https://www.vivaolinux.com.br/artigos/impressora.php?codigo=14047</br>

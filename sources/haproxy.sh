@@ -26,9 +26,9 @@ global
     spread-checks 5
 
 defaults
-    timeout connect ${minimum_timeout}s
+    timeout connect 5s
     timeout server $((tor_circuit_stream_timeout + minimum_timeout))s
-    timeout client $((retries * (tor_circuit_stream_timeout + minimum_timeout) * countries))s
+    timeout client ${haproxy_master_client_timeout}s
     timeout check ${minimum_timeout}s
 
 listen stats
@@ -39,7 +39,7 @@ listen stats
     stats  hide-version
     stats  realm Ghost\ Busters
     stats  uri ${haproxy_master_proxy_stat_uri}
-    stats refresh 5s
+    stats refresh 2s
 
 frontend MASTER_SOCKS
     bind ${haproxy_listen_addr}:${haproxy_master_socks_port}
@@ -100,7 +100,12 @@ cat <<EOF
 
 backend TOR_INSTANCES
     mode tcp
+    option redispatch 1
     retries $((retries * countries * instances_per_country))
+    # TCP payload is never replayed after it was sent: retry only when the
+    # connection could not be established (POST/exploit requests must not be
+    # duplicated on the target by a retry/redispatch).
+    retry-on conn-failure
     balance ${load_balancing_algorithm}
 EOF
 }
@@ -108,7 +113,7 @@ EOF
 # haproxy_tor_server_line <instance> <socks_port>
 haproxy_tor_server_line(){
 printf '    server TOR_INSTANCE_%s %s:%s check inter %s fall %s rise %s observe layer4 minconn 1 maxconn %s\n' \
-    "$1" "${tor_listen_addr}" "$2" "${haproxy_health_check_interval}" "${haproxy_health_check_max_fail}" "${haproxy_health_check_min_success}" "${max_concurrent_request}"
+    "$1" "${tor_listen_addr}" "$2" "${haproxy_health_check_interval_socks}" "${haproxy_health_check_max_fail}" "${haproxy_health_check_min_success_socks}" "${max_concurrent_request}"
 }
 
 # haproxy_health_check_host — host part of haproxy_health_check_url, used as
@@ -124,9 +129,13 @@ cat <<EOF
 
 backend PRIVOXY_INSTANCES
     retries $((retries * countries * instances_per_country))
-    option redispatch
+    option redispatch 1
     option http-server-close
     mode http
+    # L7 retries can replay non-idempotent requests (POST/PUT/DELETE...):
+    # disable them for POST and only retry retryable connection errors.
+    retry-on all-retryable-errors
+    http-request disable-l7-retry if METH_POST
     http-reuse ${haproxy_http_reuse}
     balance ${load_balancing_algorithm}
     option httpchk GET ${haproxy_health_check_url} HTTP/1.1
@@ -138,7 +147,7 @@ EOF
 # haproxy_privoxy_server_line <instance> <privoxy_port>
 haproxy_privoxy_server_line(){
 printf '    server PRIVOXY_INSTANCE_%s %s:%s check inter %s fall %s rise %s observe layer7 minconn 1 maxconn %s\n' \
-    "$1" "${privoxy_listen_addr}" "$2" "${haproxy_health_check_interval}" "${haproxy_health_check_max_fail}" "${haproxy_health_check_min_success}" "${max_concurrent_request}"
+    "$1" "${privoxy_listen_addr}" "$2" "${haproxy_health_check_interval_http}" "${haproxy_health_check_max_fail}" "${haproxy_health_check_min_success_http}" "${max_concurrent_request}"
 }
 
 # haproxy_remote_server_lines <endpoints_csv> <label> <layer4|layer7>
@@ -153,10 +162,10 @@ haproxy_remote_server_lines(){
         index=$((index + 1))
         if [[ "${check_kind}" == "layer7" ]]; then
             printf '    server REMOTE_%s_%s %s check inter %s fall %s rise %s observe layer7\n' \
-                "${label}" "${index}" "${endpoint}" "${haproxy_health_check_interval}" "${haproxy_health_check_max_fail}" "${haproxy_health_check_min_success}"
+                "${label}" "${index}" "${endpoint}" "${haproxy_health_check_interval_http}" "${haproxy_health_check_max_fail}" "${haproxy_health_check_min_success_http}"
         else
             printf '    server REMOTE_%s_%s %s check inter %s fall %s rise %s observe layer4\n' \
-                "${label}" "${index}" "${endpoint}" "${haproxy_health_check_interval}" "${haproxy_health_check_max_fail}" "${haproxy_health_check_min_success}"
+                "${label}" "${index}" "${endpoint}" "${haproxy_health_check_interval_socks}" "${haproxy_health_check_max_fail}" "${haproxy_health_check_min_success_socks}"
         fi
     done
 }
@@ -176,9 +185,9 @@ global
     spread-checks 5
 
 defaults
-    timeout connect ${minimum_timeout}s
+    timeout connect 5s
     timeout server $((tor_circuit_stream_timeout + minimum_timeout))s
-    timeout client $((tor_circuit_stream_timeout + minimum_timeout))s
+    timeout client ${haproxy_master_client_timeout}s
     timeout check ${minimum_timeout}s
 
 listen stats
@@ -189,7 +198,7 @@ listen stats
     stats  hide-version
     stats  realm Ghost\ Busters
     stats  uri ${haproxy_master_proxy_stat_uri}
-    stats  refresh 5s
+    stats refresh 2s
 
 frontend MASTER_SOCKS
     bind ${haproxy_listen_addr}:${haproxy_master_socks_port}
@@ -197,6 +206,9 @@ frontend MASTER_SOCKS
 
 backend REMOTE_SOCKS
     mode tcp
+    option redispatch 1
+    retries ${retries}
+    retry-on conn-failure
     balance ${remote_load_balancing_algorithm}
 $(haproxy_remote_server_lines "${remote_upstream_socks}" "SOCKS" "layer4")
 
@@ -207,6 +219,10 @@ frontend MASTER_PROXY
 
 backend REMOTE_HTTP
     mode http
+    option redispatch 1
+    retries ${retries}
+    retry-on all-retryable-errors
+    http-request disable-l7-retry if METH_POST
     http-reuse ${haproxy_http_reuse:-never}
     balance ${remote_load_balancing_algorithm}
     option httpchk GET ${haproxy_health_check_url} HTTP/1.1

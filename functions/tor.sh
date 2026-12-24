@@ -19,16 +19,27 @@ init_tor_runtime_vars(){
     tor_current_instance=0
     tor_current_socks_port="${start_socks_port}"
     tor_current_control_port="${start_control_port}"
-    hidden_service_current_port="${start_hidden_service_port}"
     : > "${tor_instances_running_list}"
 }
 
-# countries_excluding <country> — accepted_countries minus <country>, still
-# comma-separated in the "{CC}" form. Built line by line so the last entry in
-# the list (which has no trailing comma) is removed as reliably as the others.
+# relay_country_pool — comma-separated country list constraining the enforced
+# side of the circuit for the current mode: entry -> entry_countries,
+# exit -> exit_countries, speed/none -> accepted_countries.
+relay_country_pool(){
+    case "${relay_enforcing_mode}" in
+        entry) printf '%s\n' "${entry_countries}" ;;
+        exit)  printf '%s\n' "${exit_countries}" ;;
+        *)     printf '%s\n' "${accepted_countries}" ;;
+    esac
+}
+
+# countries_excluding <country> [country_list] — country_list (default
+# accepted_countries) minus <country>, still comma-separated in the "{CC}"
+# form. Built line by line so the last entry in the list (which has no
+# trailing comma) is removed as reliably as the others.
 countries_excluding(){
-    local exclude="$1"
-    printf '%s\n' "${accepted_countries}" | tr ',' '\n' | grep -vxF "${exclude}" | paste -sd, -
+    local exclude="$1" country_list="${2:-${accepted_countries}}"
+    printf '%s\n' "${country_list}" | tr ',' '\n' | grep -vxF "${exclude}" | paste -sd, -
 }
 
 # tor_relay_lines <country> — prints the EntryNodes/ExitNodes/ExcludeNodes
@@ -37,23 +48,30 @@ countries_excluding(){
 # produce the same relay selection.
 tor_relay_lines(){
     local country="$1"
-    local accepted_others
-    accepted_others="$(countries_excluding "${country}")"
+    local pool_others
     case "${relay_enforcing_mode}" in
         entry)
+            pool_others="$(countries_excluding "${country}" "${exit_countries}")"
             echo "EntryNodes ${country}"
-            echo "ExitNodes ${accepted_others}"
+            echo "ExitNodes ${pool_others}"
             echo "ExcludeNodes ${blacklist_countries}"
             ;;
         exit)
-            echo "EntryNodes ${accepted_others}"
+            pool_others="$(countries_excluding "${country}" "${entry_countries}")"
+            echo "EntryNodes ${pool_others}"
             echo "ExitNodes ${country}"
             echo "ExcludeNodes ${blacklist_countries}"
             ;;
         speed)
+            pool_others="$(countries_excluding "${country}" "${accepted_countries}")"
             echo "EntryNodes ${country}"
             echo "ExitNodes ${country}"
-            echo "ExcludeNodes ${blacklist_countries},${accepted_others}"
+            echo "ExcludeNodes ${blacklist_countries},${pool_others}"
+            ;;
+        none)
+            echo "EntryNodes ${accepted_countries}"
+            echo "ExitNodes ${accepted_countries}"
+            echo "ExcludeNodes ${blacklist_countries}"
             ;;
         *)
             message_error "Invalid relay enforcing mode: ${relay_enforcing_mode}"
@@ -63,13 +81,15 @@ tor_relay_lines(){
 }
 
 # select_random_countries — picks countries_count distinct random countries
-# from accepted_countries and stores them (one per line) in my_country_list.
+# from the current mode's country pool (relay_country_pool) and stores them
+# (one per line) in my_country_list.
 select_random_countries(){
-    local selected selected_count
-    selected="$(printf '%s\n' "${accepted_countries}" | tr ',' '\n' | shuf | head -n "${countries}")"
+    local pool selected selected_count
+    pool="$(relay_country_pool)"
+    selected="$(printf '%s\n' "${pool}" | tr ',' '\n' | shuf | head -n "${countries}")"
     selected_count="$(printf '%s\n' "${selected}" | grep -c .)"
     if [[ "${selected_count}" -lt "${countries}" ]]; then
-        message_error "It is not possible to select ${countries} different countries from accepted_countries (${selected_count} available)."
+        message_error "It is not possible to select ${countries} different countries from the ${relay_enforcing_mode} country list (${selected_count} available)."
         exit 1
     fi
     my_country_list="${selected}"
@@ -83,7 +103,11 @@ start_tor_per_country(){
     local country_code
     for country_code in ${my_country_list}; do
         current_country="${country_code}"
-        message_info "Starting (${instances_per_country}) TOR instances enforcing the (${relay_enforcing_mode}) in the COUNTRY: ${current_country}"
+        if [[ "${relay_enforcing_mode}" == "none" ]]; then
+            message_info "Starting (${instances_per_country}) TOR instances with no ENTRY/EXIT country enforcement (accepted_countries pool)."
+        else
+            message_info "Starting (${instances_per_country}) TOR instances enforcing the (${relay_enforcing_mode}) in the COUNTRY: ${current_country}"
+        fi
         start_tor_instances
     done
 }
@@ -125,14 +149,6 @@ start_tor_instances(){
         tor_current_control_port=$((tor_current_control_port + 1))
         check_port_available "${tor_current_control_port}"
         tor_current_control_port="${next_port_available}"
-
-        hidden_service_current_port=$((hidden_service_current_port + 1))
-        check_port_available "${hidden_service_current_port}"
-        hidden_service_current_port="${next_port_available}"
-
-        mkdir -p "${hidden_service_path}${tor_current_instance}" 2>/dev/null
-        [[ -n "${user_id}" ]] && chown -R "${user_id}" "${hidden_service_path}${tor_current_instance}" 2>/dev/null
-        chmod -R 700 "${hidden_service_path}${tor_current_instance}"
 
         mkdir -p "${tor_dir_temp_files}/tor${tor_current_instance}" 2>/dev/null
         chmod 700 "${tor_dir_temp_files}/tor${tor_current_instance}"

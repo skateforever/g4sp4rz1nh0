@@ -27,7 +27,6 @@ check_parameter_conflicts(){
     local port
     for port in $((start_socks_port + total_instances)) \
                 $((start_control_port + total_instances)) \
-                $((start_hidden_service_port + total_instances)) \
                 $((privoxy_start_port + total_instances)); do
         if [[ "${port}" -gt 65535 ]]; then
             message_error "The requested ${total_instances} instances (${countries} countries x ${instances_per_country}) need ports above 65535 — reduce -c|--countries or -i|--instances."

@@ -24,7 +24,7 @@ confdir ${privoxy_dir_temp_files}
 #debug 512
 #debug 16
 #debug 32768
-toggle 1
+toggle 0
 enable-remote-toggle  0
 enable-remote-http-toggle  0
 enable-edit-actions 0

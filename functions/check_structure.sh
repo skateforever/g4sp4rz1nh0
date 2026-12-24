@@ -10,10 +10,10 @@
 #############################################################
 
 create_directory_structure(){
-    local directories=("${g4sp4rz1nh0_dir_temp_files}" "${tor_dir_temp_files}" "${hidden_services_dir_temp_files}" "${privoxy_dir_temp_files}" "${haproxy_dir_temp_files}")
+    local directories=("${g4sp4rz1nh0_dir_temp_files}" "${tor_dir_temp_files}" "${privoxy_dir_temp_files}" "${haproxy_dir_temp_files}")
     local dir
 
-    if [[ -z "${g4sp4rz1nh0_dir_temp_files}" || -z "${tor_dir_temp_files}" || -z "${hidden_services_dir_temp_files}" || -z "${privoxy_dir_temp_files}" || -z "${haproxy_dir_temp_files}" ]]; then
+    if [[ -z "${g4sp4rz1nh0_dir_temp_files}" || -z "${tor_dir_temp_files}" || -z "${privoxy_dir_temp_files}" || -z "${haproxy_dir_temp_files}" ]]; then
         echo "Look at the configuration files, as there is no structure configured to be created!"
         exit 1
     fi

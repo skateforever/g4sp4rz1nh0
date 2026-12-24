@@ -88,8 +88,12 @@ show_g4sp4rz1nh0_summary(){
     echo "Total of TOR instances     : ${tor_total_instances}"
     echo "TOR Relay is enforcing the : ${relay_enforcing_mode}"
     echo "-"
-    echo "The list of selected countries are:"
-    echo "${country_list_joined}"
+    if [[ "${relay_enforcing_mode}" == "none" ]]; then
+        echo "No ENTRY/EXIT node country is enforced: TOR chooses relays within accepted_countries."
+    else
+        echo "The list of selected countries are:"
+        echo "${country_list_joined}"
+    fi
     echo "=============================================================================================================="
     echo " "
 }
@@ -104,9 +108,16 @@ run_g4sp4rz1nh0(){
     create_haproxy_config
     add_haproxy_tor_backend
 
-    # Start the TOR instances. If no explicit list was given, pick random
-    # countries from accepted_countries; otherwise shuffle the given list.
-    if [[ "${my_country_list}" != "RANDOM" ]]; then
+    # Start the TOR instances. -re none keeps TOR free inside accepted_countries
+    # (countries groups only define how many instances are started); otherwise
+    # pick random countries from the mode's pool or shuffle an explicit list.
+    if [[ "${relay_enforcing_mode}" == "none" ]]; then
+        my_country_list=""
+        local _group
+        for ((_group = 0; _group < countries; _group++)); do
+            my_country_list="${my_country_list}{TOR_RANDOM_COUNTRY}"$'\n'
+        done
+    elif [[ "${my_country_list}" != "RANDOM" ]]; then
         my_country_list="$(printf '%s\n' "${my_country_list}" | tr ',' '\n' | sort -R)"
     else
         select_random_countries

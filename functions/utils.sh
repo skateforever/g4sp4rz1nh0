@@ -41,7 +41,7 @@ reset_vars(){
     unset my_country_list
     unset rand_pass tor_pass
     unset tor_current_instance tor_current_socks_port tor_current_control_port
-    unset hidden_service_current_port torrc_strict_nodes tor_total_instances
+    unset torrc_strict_nodes tor_total_instances
     unset privoxy_current_instance privoxy_current_port privoxy_current_tor_socks_port
     unset next_port_available tor_expect_control_port
 }

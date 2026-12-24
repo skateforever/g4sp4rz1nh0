@@ -13,8 +13,8 @@
 # EntryNodes/ExitNodes/ExcludeNodes lines, which tor_relay_lines() writes
 # first). Relies on the runtime globals prepared by functions/tor.sh:
 # tor_current_instance, tor_current_socks_port, tor_current_control_port,
-# hidden_service_current_port, tor_pass, torrc_strict_nodes, and the
-# parameters from conf.d/functions.conf.
+# tor_pass, torrc_strict_nodes, and the parameters from
+# conf.d/g4sp4rz1nh0.conf.
 torrc_config_body(){
 cat <<EOF
 SocksPort ${tor_listen_addr}:${tor_current_socks_port}
@@ -30,12 +30,6 @@ ControlPort ${tor_listen_addr}:${tor_current_control_port}
 HashedControlPassword ${tor_pass}
 PidFile ${tor_dir_temp_files}/tor${tor_current_instance}/tor${tor_current_instance}.pid
 DataDirectory ${tor_dir_temp_files}/tor${tor_current_instance}
-HiddenServiceDir ${hidden_service_path}${tor_current_instance}
-HiddenServicePort ${hidden_service_current_port}
-HiddenServiceMaxStreams 0
-HiddenServiceMaxStreamsCloseCircuit 0
-HiddenServiceDirGroupReadable 0
-HiddenServiceNumIntroductionPoints 3
 DirCache 1
 DataDirectoryGroupReadable 0
 CacheDirectory ${tor_dir_temp_files}/tor${tor_current_instance}

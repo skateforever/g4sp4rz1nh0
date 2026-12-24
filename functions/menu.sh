@@ -18,7 +18,7 @@ g4sp4rz1nh0_options=()
 g4sp4rz1nh0_options+=(-c --countries -i --instances -k --kill -l --local -p --paranoid -r --remote -re --relay-enforcing)
 g4sp4rz1nh0_options+=(-sd --shutdown)
 g4sp4rz1nh0_options+=(--hold --remote-master --country-rotation --renew-circuits)
-g4sp4rz1nh0_relay_enforcing_modes=(entry exit speed)
+g4sp4rz1nh0_relay_enforcing_modes=(entry exit speed none)
 g4sp4rz1nh0_infra_types=(local remote)
 
 g4sp4rz1nh0_option_in(){
@@ -146,7 +146,7 @@ menu(){
                     fi
                     shift 2
                 else
-                    echo -e "You need to specify a valid relay enforcing mode (${yellow}entry${reset}, ${yellow}exit${reset} or ${yellow}speed${reset}) to \"-re|--relay-enforcing\" option!\n"
+                    echo -e "You need to specify a valid relay enforcing mode (${yellow}entry${reset}, ${yellow}exit${reset}, ${yellow}speed${reset} or ${yellow}none${reset}) to \"-re|--relay-enforcing\" option!\n"
                     usage
                 fi
                 ;;

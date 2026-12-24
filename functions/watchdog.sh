@@ -6,92 +6,120 @@
 # And is responsible to get the functions:                  #
 #                                                           #
 #   * run_country_rotation_watchdog                         #
-#   * select_running_country                                #
+#   * write_next_country_change                             #
 #   * select_next_country                                   #
 #   * rotate_instance_country                               #
 #   * restart_tor_instance_with_country                     #
-#   * update_instance_country                               #
+#   * rebuild_current_country_list                          #
 #                                                           #
 # The watchdog runs as an internal mode of this same script #
 # (--country-rotation -re <mode>), launched in background   #
 # by start_country_rotation_watchdog() in functions/run.sh. #
+# Each instance gets its own random lifetime between         #
+# keep_same_country_for_at_least and change_country_interval #
+# and only ONE instance is rotated at a time (no burst).     #
+# Rotation stays off unless my_country_list is RANDOM, there #
+# are more than 5 countries in use and mode is not "none".   #
 #                                                           #
 #############################################################
 
 run_country_rotation_watchdog(){
     load_control_password
+    if [[ "${relay_enforcing_mode}" == "none" ]]; then
+        message_info "Country rotation disabled in -re none mode (no country is enforced)."
+        exit 0
+    fi
+    if [[ "${my_country_list}" != "RANDOM" ]]; then
+        message_info "Country rotation disabled: my_country_list is fixed (only RANDOM enables rotation)."
+        exit 0
+    fi
     if [[ ! -s "${tor_current_country_list}" || ! -s "${tor_instances_running_list}" ]]; then
         message_error "It will not be possible to change countries: state files missing under ${tor_dir_temp_files}."
         message_error "Run \"$0 --kill\" to kill this execution."
         exit 1
     fi
-    cp "${tor_current_country_list}" "${tor_used_country_list}"
-    message_info "Country rotation watchdog started (mode: ${relay_enforcing_mode}, interval: ${change_country_interval}s, ${total_countries_to_change} countries per cycle)."
+    local country_count
+    country_count="$(grep -c . "${tor_current_country_list}" 2>/dev/null)"
+    if [[ "${country_count}" -le 5 ]]; then
+        message_info "Country rotation disabled: it needs more than 5 countries (current: ${country_count})."
+        exit 0
+    fi
 
-    local i target
+    cp "${tor_current_country_list}" "${tor_used_country_list}"
+    local instance now due next_country target_country
+    now="$(date +%s)"
+    for instance in $(awk -F',' '{print $2}' "${tor_instances_running_list}" 2>/dev/null); do
+        write_next_country_change "${instance}" "${now}"
+    done
+    message_info "Country rotation watchdog started (mode: ${relay_enforcing_mode}, each instance kept ${keep_same_country_for_at_least}-${change_country_interval}s, one instance at a time)."
+
     while :; do
-        for ((i = 0; i < total_countries_to_change; i++)); do
-            target="$(select_running_country)"
-            if [[ -n "${target}" ]]; then
-                rotate_instance_country "${target}" || exit 1
+        sleep 1
+        now="$(date +%s)"
+        for instance in $(awk -F',' '{print $2}' "${tor_instances_running_list}" 2>/dev/null); do
+            due="$(cat "${tor_dir_temp_files}/.next_country_change_${instance}" 2>/dev/null)"
+            if [[ -z "${due}" ]]; then
+                write_next_country_change "${instance}" "${now}"
+                continue
             fi
-            sleep 5
+            if [[ "${now}" -ge "${due}" ]]; then
+                target_country="$(awk -F',' -v i="${instance}" '$2 == i {print $3}' "${tor_instances_running_list}" 2>/dev/null)"
+                next_country="$(select_next_country)"
+                if [[ -z "${next_country}" ]]; then
+                    message_error "No available country to rotate TOR instance ${instance} (${target_country}) to."
+                    echo $((now + 5)) > "${tor_dir_temp_files}/.next_country_change_${instance}"
+                elif rotate_instance_country "${instance}" "${target_country}" "${next_country}"; then
+                    message_info "TOR instance ${instance} rotated from (${target_country}) to (${next_country})."
+                    write_next_country_change "${instance}" "$(date +%s)"
+                else
+                    message_error "Could not rotate TOR instance ${instance} from (${target_country}) to (${next_country}); retrying in 5s."
+                    echo $((now + 5)) > "${tor_dir_temp_files}/.next_country_change_${instance}"
+                fi
+                break
+            fi
         done
-        sleep "$(shuf -i1-"${change_country_interval}" -n1)"
     done
 }
 
-# select_running_country — random country currently in use by any instance.
-select_running_country(){
-    awk -F',' '{print $3}' "${tor_instances_running_list}" 2>/dev/null | grep -v '^$' | sort -u | shuf -n 1
+# write_next_country_change <instance> [epoch_base] — schedules the next
+# country change for <instance> base + random(keep_same..interval) seconds.
+write_next_country_change(){
+    local instance="$1" base="${2:-$(date +%s)}" wait_seconds
+    wait_seconds="$(shuf -i "${keep_same_country_for_at_least}"-"${change_country_interval}" -n 1)"
+    echo $((base + wait_seconds)) > "${tor_dir_temp_files}/.next_country_change_${instance}"
 }
 
-# select_next_country — random accepted country not in the current/used
-# countries. When every accepted country has been used, the used list is
-# restarted from the current countries. Returns 1 when nothing is available.
+# select_next_country — random country from the current mode's pool that is
+# neither in use nor already used. When every pool country has been used, the
+# used list is restarted from the current countries. Returns 1 when nothing
+# is available.
 select_next_country(){
-    local accepted_lines available excluded_file
-    accepted_lines="$(printf '%s\n' "${accepted_countries}" | tr ',' '\n')"
+    local pool_lines available excluded_file
+    pool_lines="$(relay_country_pool | tr ',' '\n' | grep -v '^$')"
     excluded_file="${tor_dir_temp_files}/.excluded_countries.tmp"
-    cat "${tor_current_country_list}" "${tor_used_country_list}" > "${excluded_file}"
-    available="$(printf '%s\n' "${accepted_lines}" | grep -vxF -f "${excluded_file}" 2>/dev/null)"
+    cat "${tor_current_country_list}" "${tor_used_country_list}" > "${excluded_file}" 2>/dev/null
+    available="$(printf '%s\n' "${pool_lines}" | grep -vxF -f "${excluded_file}" 2>/dev/null)"
     rm -f "${excluded_file}"
 
     if [[ -z "${available}" ]]; then
         # All countries have been used: restart the list from the current ones.
         cp "${tor_current_country_list}" "${tor_used_country_list}"
-        available="$(printf '%s\n' "${accepted_lines}" | grep -vxF -f "${tor_current_country_list}" 2>/dev/null)"
+        available="$(printf '%s\n' "${pool_lines}" | grep -vxF -f "${tor_current_country_list}" 2>/dev/null)"
     fi
 
     [[ -z "${available}" ]] && return 1
     printf '%s\n' "${available}" | shuf -n 1
 }
 
-# rotate_instance_country <country> — moves every instance running in
-# <country> to a new country, then rewrites the state files.
+# rotate_instance_country <instance> <current_country> <next_country> —
+# rotates a single TOR instance and refreshes the state files.
 rotate_instance_country(){
-    local target="$1"
-    local next_country instance_list instance
-    next_country="$(select_next_country)"
-    if [[ -z "${next_country}" ]]; then
-        message_error "No available country to rotate ${target} to (accepted_countries exhausted?)."
+    local instance="$1" target_country="$2" next_country="$3"
+    message_info "Rotating TOR instance (${instance}) enforcing (${target_country}) to (${next_country})"
+    if ! restart_tor_instance_with_country "${instance}" "${next_country}"; then
         return 1
     fi
-    instance_list="$(awk -F',' -v country="${target}" '$3 == country {print $2}' "${tor_instances_running_list}" 2>/dev/null | shuf)"
-    if [[ -z "${instance_list}" ]]; then
-        message_error "No running TOR instance found for country ${target}."
-        return 1
-    fi
-
-    message_info "Rotating TOR instances enforcing (${target}) to (${next_country})"
-    for instance in ${instance_list}; do
-        if ! restart_tor_instance_with_country "${instance}" "${next_country}"; then
-            message_error "Could not restart TOR instance ${instance} with country ${next_country}."
-            return 1
-        fi
-    done
-
-    update_instance_country "${target}" "${next_country}"
+    rebuild_current_country_list
     printf '%s\n' "${next_country}" >> "${tor_used_country_list}"
     return 0
 }
@@ -105,7 +133,7 @@ restart_tor_instance_with_country(){
     # Rendered config lives outside instance_dir: the directory is wiped
     # (kill + rm -rf) before the new torrc is moved into place.
     local tmp_cfg="${tor_dir_temp_files}/.tor_${instance}.cfg.tmp"
-    local pid control_port new_pid
+    local pid control_port new_pid tries
 
     pid="$(cat "${pidfile}" 2>/dev/null)"
     if [[ -z "${pid}" || ! -f "${cfg_file}" ]]; then
@@ -126,13 +154,6 @@ restart_tor_instance_with_country(){
     [[ -n "${user_id}" ]] && chown -R "${user_id}" "${instance_dir}" 2>/dev/null
     chmod -R 700 "${instance_dir}"
 
-    # Hidden service dir is recreated as well (new onion service per rotation),
-    # same as the original watchdog behavior.
-    rm -rf "${hidden_service_path}${instance}" 2>/dev/null
-    mkdir -p "${hidden_service_path}${instance}" || return 1
-    [[ -n "${user_id}" ]] && chown -R "${user_id}" "${hidden_service_path}${instance}" 2>/dev/null
-    chmod -R 700 "${hidden_service_path}${instance}"
-
     control_port="$(grep '^ControlPort ' "${cfg_file}" 2>/dev/null | awk -F':' '{print $2}' | awk '{print $1}')"
     if [[ -z "${control_port}" ]]; then
         message_error "Could not read the ControlPort from ${cfg_file}."
@@ -144,8 +165,15 @@ restart_tor_instance_with_country(){
         message_error "It was not possible to start the TOR instance ${instance} with the new configuration."
         return 1
     fi
-    sleep 2
-    new_pid="$(cat "${pidfile}" 2>/dev/null)"
+    # Wait for the PID file instead of a blind fixed sleep.
+    tries=0
+    new_pid=""
+    while [[ "${tries}" -lt 10 ]]; do
+        new_pid="$(cat "${pidfile}" 2>/dev/null)"
+        [[ -n "${new_pid}" ]] && break
+        sleep 1
+        tries=$((tries + 1))
+    done
     if [[ -z "${new_pid}" ]]; then
         message_error "TOR instance ${instance} did not write its PID file (${pidfile})."
         return 1
@@ -157,14 +185,9 @@ restart_tor_instance_with_country(){
     return 0
 }
 
-# update_instance_country <target> <next_country> — replaces the country in
-# the current-country list and any remaining instance lines for it.
-update_instance_country(){
-    local target="$1" next_country="$2" tmp
-    tmp="${tor_current_country_list}.tmp"
-    awk -v t="${target}" -v n="${next_country}" '$0 == t {print n; next} {print}' \
-        "${tor_current_country_list}" > "${tmp}" && mv "${tmp}" "${tor_current_country_list}"
-    tmp="${tor_instances_running_list}.tmp"
-    awk -F',' -v OFS=',' -v t="${target}" -v n="${next_country}" \
-        '{$3 = ($3 == t ? n : $3); print}' "${tor_instances_running_list}" > "${tmp}" && mv "${tmp}" "${tor_instances_running_list}"
+# rebuild_current_country_list — current_country_list reflects only the
+# countries actually in use after a single instance rotation.
+rebuild_current_country_list(){
+    local tmp="${tor_current_country_list}.tmp"
+    awk -F',' '{print $3}' "${tor_instances_running_list}" 2>/dev/null | grep -v '^$' | sort -u > "${tmp}" && mv "${tmp}" "${tor_current_country_list}"
 }
