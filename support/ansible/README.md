@@ -7,7 +7,7 @@ Run via the wrapper, after `terraform` created the VPS:
 ```
 
 The wrapper generates an inventory from `remote_nodes` in
-`conf.d/g4sp4rz1nh0.conf` (format `user@host[:port]` or `host`) and runs
+`conf.d/g4sp4rz1nh0_remote.conf` (format `user@host[:port]` or `host`) and runs
 `playbook.yml` against it.
 
 What the playbook does on every node:

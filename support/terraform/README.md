@@ -1,7 +1,7 @@
 # Terraform — Hetzner Cloud VPS fleet for g4sp4rz1nh0 remote nodes
 
 Run via the wrapper (settings come from the `provision` section of
-`conf.d/g4sp4rz1nh0.conf`):
+`conf.d/g4sp4rz1nh0_provision.conf`):
 
 ```
 export HCLOUD_TOKEN=...                 # Hetzner Cloud API token (never commit)
@@ -11,7 +11,7 @@ export HCLOUD_TOKEN=...                 # Hetzner Cloud API token (never commit)
 ```
 
 Then paste `remote_nodes_hint` into `remote_nodes=()` in
-`conf.d/g4sp4rz1nh0.conf`, drop the VPN configs into `support/ansible/vpn_configs/`
+`conf.d/g4sp4rz1nh0_remote.conf`, drop the VPN configs into `support/ansible/vpn_configs/`
 and run `./g4sp4rz1nh0-docker --provision configure`.
 
 Destroy with `./g4sp4rz1nh0-docker --provision destroy`.

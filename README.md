@@ -19,13 +19,23 @@ g4sp4rz1nh0-docker     host-side wrapper: local Docker run, -r remote fleet, --p
 Dockerfile             Debian image: tor, privoxy, haproxy, dnsdist, proxychains4, expect, iproute2, procps
 support/terraform/             Hetzner Cloud VPS creation (hcloud provider; token via HCLOUD_TOKEN)
 support/ansible/               node prep: Docker + host VPN + optional nftables kill switch
-support/templates/             .example reference configs (g4sp4rz1nh0.conf, torrc, haproxy.cfg, privoxy.conf, dnsdist.conf, proxychains.conf)
+support/templates/             .example reference configs (g4sp4rz1nh0_*.conf, torrc, haproxy.cfg, privoxy.conf, dnsdist.conf, proxychains.conf)
 support/user.js                browser hardening (arkenfox-based user.js from upstream splitter; copy to a Firefox profile)
 conf.d/
-  g4sp4rz1nh0.conf     ALL configuration: colours/paths/runtime tree, defaults,
-                       docker (image/container/platform/bind addr/limits),
-                       remote (nodes/tunnels/master), provision (support/terraform + support/ansible),
-                       haproxy, privoxy, tor, countries, tor tuning
+  g4sp4rz1nh0_core.conf            colours/dates/user/defaults + runtime tree/paths
+  g4sp4rz1nh0_docker.conf          docker wrapper (image/container/platform/bind addr/limits)
+  g4sp4rz1nh0_remote.conf          remote fleet (nodes/tunnels/master)
+  g4sp4rz1nh0_provision.conf       support/terraform + support/ansible provisioning
+  g4sp4rz1nh0_countries.conf       TOR country lists + rotation timing
+  g4sp4rz1nh0_haproxy.conf         master HTTP/SOCKS/stats ports + health checks
+  g4sp4rz1nh0_privoxy.conf         Privoxy instances
+  g4sp4rz1nh0_dns.conf             dnsdist DNS LB ports/policy
+  g4sp4rz1nh0_client.conf          proxychains client helper path
+  g4sp4rz1nh0_tor.conf             TOR base ports, bootstrap readiness, client leak protection
+  g4sp4rz1nh0_external_proxies.conf  external proxy pool + validation
+  g4sp4rz1nh0_tor_tuning.conf      torrc tuning directives (OPSEC + SPEED)
+                       # loaded in order from g4sp4rz1nh0_config_files in functions/utils.sh;
+                       # missing files must be copied manually from support/templates/*.example
 functions/
   utils.sh             banner, reset_vars, env overrides, port check, secrets, shell proxy
   message.sh           message_info / message_ok / message_error
@@ -76,10 +86,13 @@ between `keep_same_country_for_at_least` and `change_country_interval`
 `my_country_list` is `RANDOM`, more than 5 countries are in use and mode is
 not `none`.
 
-Browser/tool entry points (defaults, conf.d/g4sp4rz1nh0.conf): SOCKS
-`127.0.0.1:63535`, HTTP `127.0.0.1:63536`, HAProxy stats
-`http://127.0.0.1:63537/g4sp4rz1nh0_tor_status`, DNS load balancer
-`127.0.0.1:5353` (UDP/TCP, dnsdist; published on host port `15353` in Docker).
+Browser/tool entry points (defaults; ports live in `conf.d/g4sp4rz1nh0_haproxy.conf`
+and `conf.d/g4sp4rz1nh0_dns.conf` and are configurable): SOCKS
+`127.0.0.1:63535` (`haproxy_master_socks_port`), HTTP `127.0.0.1:63536`
+(`haproxy_master_proxy_port`), HAProxy stats
+`http://127.0.0.1:63537/g4sp4rz1nh0_tor_status` (`haproxy_master_proxy_stat_port`),
+DNS load balancer `127.0.0.1:5353` inside the runtime / host `15353` in Docker
+(`dns_lb_port` / `dns_lb_host_port`, UDP/TCP dnsdist).
 
 # Host-facing endpoints (collector / other tools / proxychains)
 
@@ -94,7 +107,15 @@ restrict who can connect:
 - SOCKS5 proxy: `socks5h://<host>:63535` (also `socks5://`)
 - Stats:        `http://<host>:63537/g4sp4rz1nh0_tor_status`
 - DNS LB:       `<host>:15353` UDP/TCP (`dns_lb_host_port`, published from the
-  container's 5353; 15353 avoids the host mDNS/avahi socket on 5353)
+  container's `dns_lb_port` = 5353; 15353 avoids the host mDNS/avahi socket on 5353)
+
+All four host-facing ports are configurable: `haproxy_master_socks_port`
+(63535), `haproxy_master_proxy_port` (63536), `haproxy_master_proxy_stat_port`
+(63537) in `conf.d/g4sp4rz1nh0_haproxy.conf`, and `dns_lb_port` (5353) /
+`dns_lb_host_port` (15353) in `conf.d/g4sp4rz1nh0_dns.conf`. The wrapper, the
+HAProxy/dnsdist templates and the summaries all read these variables, so
+changing a port in conf rebinds and republishes it everywhere; defaults stay
+the current values.
 
 Addresses printed in summaries/status and written into client files come from
 `g4sp4rz1nh0_advertise_address`: `g4sp4rz1nh0_docker_proxy_address` when set,
@@ -111,8 +132,9 @@ On every start (and with `./g4sp4rz1nh0-docker --proxychains`) the wrapper:
   http_proxy/...` snippet for collector/other tools;
 - writes the HOST-side proxychains-ng config to `proxychains_file`
   (`~/.proxychains/proxychains.conf`) pointing at the published host
-  `IP:PORT` (`host_proxychains_type="http"` -> HTTP 63536; `"socks5"` ->
-  SOCKS5 63535). Use it directly on the host: `proxychains4 <command>` (or
+  `IP:PORT` (`host_proxychains_type="http"` -> `haproxy_master_proxy_port`,
+  default 63536; `"socks5"` -> `haproxy_master_socks_port`, default 63535).
+  Use it directly on the host: `proxychains4 <command>` (or
   `proxychains4 -f ~/.proxychains/proxychains.conf <command>`).
 
 Note: `127.0.0.1` keeps the proxies host-loopback only. Setting
@@ -161,8 +183,9 @@ cp support/templates/proxies.txt.example support/proxies/proxies.txt   # manual 
   are fronted by Privoxy (`forward-socks5 / [user:pass@]host:port .`) and
   no-auth SOCKS5 proxies are also added directly to the HAProxy SOCKS backend.
   If every working proxy needs auth or is HTTP-only, the HAProxy SOCKS
-  frontend (`63535`) is omitted and only the HTTP frontend (`63536`) is
-  exposed; the summary/status says so.
+  frontend (`haproxy_master_socks_port`, default 63535) is omitted and only
+  the HTTP frontend (`haproxy_master_proxy_port`, default 63536) is exposed;
+  the summary/status says so.
 - `-pm external` uses only validated external proxies: no TOR processes, no
   DNS LB, no circuit renewal/country rotation. `-pm both` keeps TOR behavior
   and appends external Privoxy/SOCKS backends to the same HAProxy frontends;
@@ -172,8 +195,8 @@ cp support/templates/proxies.txt.example support/proxies/proxies.txt   # manual 
   unavailable. When external proxies only reach a specific test target, point
   `haproxy_health_check_url` at a URL they can fetch so HAProxy keeps them UP
   (otherwise layer7 checks can mark them DOWN and the master returns 503).
-- Config keys live in the external proxies section of
-  `conf.d/g4sp4rz1nh0.conf`: `proxy_mode`, `external_proxies_file`,
+- Config keys live in `conf.d/g4sp4rz1nh0_external_proxies.conf`:
+  `proxy_mode`, `external_proxies_file`,
   `external_proxy_sources`, validation URL/attempts/required_success/timeout/
   workers/max_latency_ms/max_active, `external_privoxy_start_port`. CLI:
   `-pm|--proxy-mode <tor|external|both>`, `-pl|--proxy-list <file>`,
@@ -210,15 +233,18 @@ cp support/templates/proxies.txt.example support/proxies/proxies.txt   # manual 
 # Client helpers (P1)
 
 - DNS load balancing (dnsdist): `dns_lb_enabled="yes"` starts dnsdist on
-  `127.0.0.1:5353` (inside Docker the wrapper binds `0.0.0.0` and publishes
-  the port on `g4sp4rz1nh0_docker_host_address`, both UDP and TCP) and
-  allocates one `DNSPort` (5299+) per TOR instance; dnsdist balances every
-  DNS query over all instances with TOR-DNS health checks. Point your
-  resolver/tools at it to avoid local DNS leaks (`dig @127.0.0.1 -p 5353
-  example.com`). Set `dns_lb_enabled="no"` to disable (DNSPort is then not
-  emitted and dnsdist is not required).
+  `dns_lb_listen_addr:dns_lb_port` (default `127.0.0.1:5353`; inside Docker
+  the wrapper binds `0.0.0.0` and publishes `dns_lb_port` on
+  `g4sp4rz1nh0_docker_host_address:dns_lb_host_port`, default host port 15353,
+  both UDP and TCP) and allocates one `DNSPort` (5299+) per TOR instance;
+  dnsdist balances every DNS query over all instances with TOR-DNS health
+  checks. Point your resolver/tools at it to avoid local DNS leaks
+  (`dig @127.0.0.1 -p 5353 example.com` or `-p 15353` on the host). Set
+  `dns_lb_enabled="no"` to disable (DNSPort is then not emitted and dnsdist
+  is not required).
 - Proxychains: every run writes `/tmp/g4sp4rz1nh0/proxychains.conf`
-  (strict_chain, proxy_dns, master HTTP proxy on 63536) and also installs it
+  (strict_chain, proxy_dns, master HTTP proxy on `haproxy_master_proxy_port`,
+  default 63536) and also installs it
   at `proxychains_file` (`~/.proxychains/proxychains.conf`) when HOME is
   writable; in the read-only container only the runtime copy is written.
 - Shell proxy environment: `configure_shell_proxy` writes `http_proxy`,
@@ -255,8 +281,8 @@ The wrapper prints the runtime summary (endpoints, random stats credentials,
 country list) as soon as it appears in the container logs; the container runs
 in `--hold` mode (foreground while HAProxy lives) and traps SIGTERM/SIGINT to
 stop everything cleanly. Image/container/platform/host bind address/limits
-(tmpfs size, nofile, memory) all come from the docker section of
-`conf.d/g4sp4rz1nh0.conf`.
+(tmpfs size, nofile, memory) all come from
+`conf.d/g4sp4rz1nh0_docker.conf`.
 
 # Usage (remote fleet — -r|--remote)
 
@@ -275,16 +301,16 @@ export HCLOUD_TOKEN=...                          # Hetzner Cloud API token
 ./g4sp4rz1nh0-docker --provision plan
 ./g4sp4rz1nh0-docker --provision apply           # creates the VPS (support/terraform/)
 ./g4sp4rz1nh0-docker --provision output          # prints node_ips + remote_nodes_hint
-# paste remote_nodes_hint into remote_nodes=() in conf.d/g4sp4rz1nh0.conf
+# paste remote_nodes_hint into remote_nodes=() in conf.d/g4sp4rz1nh0_remote.conf
 # drop VPN configs in support/ansible/vpn_configs/<host>.ovpn|conf (see support/ansible/README.md)
 ./g4sp4rz1nh0-docker --provision configure       # installs Docker + host VPN on each node
 ./g4sp4rz1nh0-docker --provision destroy         # destroys the VPS (support/terraform/)
 ```
 
-Configuration lives in the remote + provision sections of
-`conf.d/g4sp4rz1nh0.conf`: `remote_nodes` (SSH targets), `remote_repo_dir`,
-`remote_ssh_key`, tunnel base ports, state dir, master container,
-`remote_load_balancing_algorithm`, `provision_*` (server name/count, hcloud
+Configuration lives in `conf.d/g4sp4rz1nh0_remote.conf` (`remote_nodes` SSH
+targets, `remote_repo_dir`, `remote_ssh_key`, tunnel base ports, state dir,
+master container, `remote_load_balancing_algorithm`) and
+`conf.d/g4sp4rz1nh0_provision.conf` (`provision_*`: server name/count, hcloud
 location/type/image/ssh key, allowed SSH CIDRs, ansible user/playbook).
 
 Each node is a Linux host with Docker installed and VPN configured ON THE HOST
@@ -309,9 +335,8 @@ container. Verify the exit IP/DNS before each engagement.
 
 # TOR opsec + speed defaults
 
-All values live in the `tor tuning (torrc directives)` section of
-`conf.d/g4sp4rz1nh0.conf` and are rendered per instance by
-`sources/torrc.sh`. The shipped defaults balance traffic-analysis resistance
+All values live in `conf.d/g4sp4rz1nh0_tor_tuning.conf` and are rendered per
+instance by `sources/torrc.sh`. The shipped defaults balance traffic-analysis resistance
 with responsive circuits; the container image ships TOR 0.4.9.x.
 
 Circuit lifecycle (rotation vs latency):

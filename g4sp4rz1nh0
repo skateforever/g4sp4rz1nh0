@@ -31,23 +31,19 @@ unset _arg
 
 reset_vars
 
-# Configuration lives in one file: conf.d/g4sp4rz1nh0.conf (runtime paths,
-# defaults, docker, haproxy, privoxy, tor and countries). Preflight check
-# lists missing config files in conf.d and how to copy them from
-# support/templates before sourcing (check_config_files in functions/utils.sh).
+# Configuration is split by functionality into conf.d/g4sp4rz1nh0_*.conf
+# (core, docker, remote, provision, countries, haproxy, privoxy, dns, client,
+# tor, external_proxies, tor_tuning) and loaded in the order defined by
+# g4sp4rz1nh0_config_files in functions/utils.sh. Preflight check lists missing
+# config files in conf.d and how to copy them from support/templates before
+# sourcing (check_config_files in functions/utils.sh).
 if ! check_config_files "${g4sp4rz1nh0_path}"; then
     exit 1
 fi
 
-_cfg_file="${g4sp4rz1nh0_path}/conf.d/g4sp4rz1nh0.conf"
-if [ -s "${_cfg_file}" ]; then
-    source "${_cfg_file}"
-else
-    echo -e "Please ${red}make sure${reset} you have the ${yellow}${_cfg_file}${reset} file."
-    echo -e "${yellow}You need this file to run g4sp4rz1nh0${reset}!\n"
+if ! source_g4sp4rz1nh0_config "${g4sp4rz1nh0_path}"; then
     exit 1
 fi
-unset _cfg_file
 
 # Environment overrides (env > conf.d > default), applied after sourcing the
 # config: used by g4sp4rz1nh0-docker to pass HAPROXY_LISTEN_ADDR=0.0.0.0.

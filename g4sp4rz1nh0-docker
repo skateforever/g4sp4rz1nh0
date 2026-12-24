@@ -3,7 +3,7 @@
 #
 # Local mode (default): runs the stack in a container with `-l|--local`.
 # Remote mode (-r|--remote): orchestrates the VPS fleet configured in
-#   remote_nodes (conf.d/g4sp4rz1nh0.conf): syncs this repo over SSH, starts
+#   remote_nodes (conf.d/g4sp4rz1nh0_remote.conf): syncs this repo over SSH, starts
 #   ./g4sp4rz1nh0-docker <args> -l on every node, opens SSH tunnels to each
 #   node's haproxy ports and fronts them with a local HAProxy master container
 #   (entry --remote-master). No separate script — it is the same -r flag.
@@ -11,7 +11,7 @@
 #   support/terraform/ (VPS creation) and support/ansible/ (base packages + host VPN) files.
 #
 # Every knob (image, container, platform, bind address, limits, remote_nodes,
-# tunnel ports, provision settings) is read from conf.d/g4sp4rz1nh0.conf.
+# tunnel ports, provision settings) is read from the conf.d/g4sp4rz1nh0_*.conf files.
 # The VPN stays on the HOST: containers egress through the host default route.
 
 g4sp4rz1nh0_path="$(cd "$(dirname "$0")" && pwd)"
@@ -32,13 +32,9 @@ if ! check_config_files "${g4sp4rz1nh0_path}"; then
     exit 1
 fi
 
-_conf_file="${g4sp4rz1nh0_path}/conf.d/g4sp4rz1nh0.conf"
-if [ ! -s "${_conf_file}" ]; then
-    echo "g4sp4rz1nh0-docker: ${_conf_file} not found." >&2
+if ! source_g4sp4rz1nh0_config "${g4sp4rz1nh0_path}"; then
     exit 1
 fi
-source "${_conf_file}"
-unset _conf_file
 
 # env overrides (same precedence pattern as collector): allows the remote
 # fleet to pin node-local binds to 127.0.0.1 and the operator to advertise a
@@ -428,7 +424,7 @@ stop_local_tunnels(){
 remote_up(){
     require_tools
     if [[ "${#remote_nodes[@]}" -eq 0 ]]; then
-        message_error "No remote_nodes configured in conf.d/g4sp4rz1nh0.conf (remote section)."
+        message_error "No remote_nodes configured in conf.d/g4sp4rz1nh0_remote.conf."
         exit 1
     fi
     build_ssh_args
@@ -658,7 +654,7 @@ provision(){
                 exit 1
             fi
             if [[ "${#remote_nodes[@]}" -eq 0 ]]; then
-                message_error "No remote_nodes configured in conf.d/g4sp4rz1nh0.conf (remote section)."
+                message_error "No remote_nodes configured in conf.d/g4sp4rz1nh0_remote.conf."
                 exit 1
             fi
             local inventory_file

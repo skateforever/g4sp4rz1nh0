@@ -9,7 +9,7 @@
 #   host:port                       (bare -> treated as http://host:port)
 #
 # You can also add plain-text list URLs or local files to
-# external_proxy_sources=() in conf.d/g4sp4rz1nh0.conf.
+# external_proxy_sources=() in conf.d/g4sp4rz1nh0_external_proxies.conf.
 #
 # Every candidate is really probed through curl against
 # external_proxy_validation_url by --validate-proxies / on start (external and

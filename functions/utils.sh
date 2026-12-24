@@ -45,6 +45,43 @@ reset_vars(){
     unset next_port_available tor_expect_control_port
 }
 
+# Ordered list of the functional configuration files under conf.d/. Both the
+# entry script and g4sp4rz1nh0-docker source them through
+# source_g4sp4rz1nh0_config; keep core first (it defines the runtime paths
+# used by the files that follow) and every file's .example template in
+# support/templates named <file>.example.
+g4sp4rz1nh0_config_files=(
+    g4sp4rz1nh0_core.conf
+    g4sp4rz1nh0_docker.conf
+    g4sp4rz1nh0_remote.conf
+    g4sp4rz1nh0_provision.conf
+    g4sp4rz1nh0_countries.conf
+    g4sp4rz1nh0_haproxy.conf
+    g4sp4rz1nh0_privoxy.conf
+    g4sp4rz1nh0_dns.conf
+    g4sp4rz1nh0_client.conf
+    g4sp4rz1nh0_tor.conf
+    g4sp4rz1nh0_external_proxies.conf
+    g4sp4rz1nh0_tor_tuning.conf
+)
+
+# source_g4sp4rz1nh0_config <repo_path> — source every file in the ordered
+# list above (quietly skips nothing; callers run check_config_files first).
+source_g4sp4rz1nh0_config(){
+    local repo_path="$1"
+    local red_f="\033[31m" yellow_f="\033[33m" reset_f="\033[0m"
+    local name dest
+    for name in "${g4sp4rz1nh0_config_files[@]}"; do
+        dest="${repo_path}/conf.d/${name}"
+        if [[ ! -s "${dest}" ]]; then
+            echo -e "${yellow_f}$(date +"%d/%m/%Y %H:%M")${reset_f} ${red_f}>>${reset_f} Missing configuration file: ${yellow_f}${dest}${reset_f}"
+            return 1
+        fi
+        source "${dest}"
+    done
+    return 0
+}
+
 # check_config_files <repo_path> — preflight check for the required
 # configuration files inside conf.d/. When one is missing, prints an alert
 # listing every missing file, the support/templates/*.example template that
@@ -53,15 +90,11 @@ reset_vars(){
 check_config_files(){
     local repo_path="$1"
     local red_f="\033[31m" yellow_f="\033[33m" reset_f="\033[0m"
-    local required_files required_templates missing
-    local i name dest template
-    required_files=( "g4sp4rz1nh0.conf" )
-    required_templates=( "g4sp4rz1nh0.conf.example" )
-    missing=()
-    for ((i = 0; i < ${#required_files[@]}; i++)); do
-        name="${required_files[$i]}"
+    local missing=()
+    local name dest template i
+    for name in "${g4sp4rz1nh0_config_files[@]}"; do
         dest="${repo_path}/conf.d/${name}"
-        [[ -s "${dest}" ]] || missing+=("${name}" "${required_templates[$i]}")
+        [[ -s "${dest}" ]] || missing+=("${name}" "${name}.example")
     done
     if [[ "${#missing[@]}" -eq 0 ]]; then
         return 0
@@ -78,10 +111,10 @@ check_config_files(){
         fi
     done
     echo -e "  Reference config templates available in support/templates:"
-    for template in torrc.example haproxy.cfg.example privoxy.conf.example dnsdist.conf.example proxychains.conf.example; do
+    for template in torrc.example haproxy.cfg.example privoxy.conf.example dnsdist.conf.example proxychains.conf.example proxies.txt.example; do
         [[ -f "${repo_path}/support/templates/${template}" ]] && echo -e "    - support/templates/${template}"
     done
-    echo -e "  Copy the needed configuration file(s) into conf.d and rerun.\n"
+    echo -e "  Copy the needed configuration file(s) into conf.d and rerun.\\n"
     return 1
 }
 

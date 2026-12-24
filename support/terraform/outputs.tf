@@ -9,6 +9,6 @@ output "node_ips" {
 }
 
 output "remote_nodes_hint" {
-  description = "Paste into remote_nodes=() in conf.d/g4sp4rz1nh0.conf"
+  description = "Paste into remote_nodes=() in conf.d/g4sp4rz1nh0_remote.conf"
   value       = [for s in hcloud_server.g4sp4rz1nh0 : "root@${s.ipv4_address}"]
 }
