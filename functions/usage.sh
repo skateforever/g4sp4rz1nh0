@@ -84,6 +84,8 @@ g4sp4rz1nh0_usage_body(){
     echo -e "\t- Configuration lives in ${yellow}conf.d/g4sp4rz1nh0.conf${reset} (docker, haproxy, tor, privoxy, countries, paths)."
     echo -e "\t- ${yellow}-p|--paranoid${reset} is driven by a helper mode (${yellow}--country-rotation${reset}) of this same script."
     echo -e "\t- Container (VPN stays on the host): ${yellow}./g4sp4rz1nh0-docker -i 2 -c 5 -re exit -l${reset}."
+    echo -e "\t- DNS load balancer (dnsdist, dns_lb_enabled=\"yes\"): ${yellow}127.0.0.1:5353${reset} (udp/tcp) load-balanced over every TOR instance DNSPort."
+    echo -e "\t- Client helpers: proxychains config under ${yellow}/tmp/g4sp4rz1nh0/proxychains.conf${reset} (and ~/.proxychains when writable); shell proxy env in ~/.bashrc."
     echo -e "\t- Remote fleet: ${yellow}./g4sp4rz1nh0-docker -r -i 2 -c 5 -re exit${reset}; VPS + VPN via ${yellow}--provision${reset} (support/terraform + support/ansible)."
     echo -e "\t- VPN and the host firewall/kill switch are managed on the host, ${red}outside g4sp4rz1nh0${reset}."
     echo -e "\t- Stop everything with ${yellow}$0 --kill${reset}."

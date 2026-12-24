@@ -16,9 +16,10 @@ The project follows the same layout as the collector tool:
 ```
 g4sp4rz1nh0            entry script (CLI, checks, dispatch)
 g4sp4rz1nh0-docker     host-side wrapper: local Docker run, -r remote fleet, --provision, --shutdown/--status
-Dockerfile             Debian image: tor, privoxy, haproxy, expect, iproute2, procps
+Dockerfile             Debian image: tor, privoxy, haproxy, dnsdist, proxychains4, expect, iproute2, procps
 support/terraform/             Hetzner Cloud VPS creation (hcloud provider; token via HCLOUD_TOKEN)
 support/ansible/               node prep: Docker + host VPN + optional nftables kill switch
+support/user.js                browser hardening (arkenfox-based user.js from upstream splitter; copy to a Firefox profile)
 conf.d/
   g4sp4rz1nh0.conf     ALL configuration: colours/paths/runtime tree, defaults,
                        docker (image/container/platform/bind addr/limits),
@@ -35,6 +36,7 @@ functions/
   haproxy.sh           HAProxy config + lifecycle
   tor.sh               TOR instances, relay selection, circuit renewal
   privoxy.sh           Privoxy instances (HTTP -> TOR SOCKS5)
+  dns.sh               dnsdist DNS load balancer config + lifecycle
   watchdog.sh          --paranoid country rotation (internal --country-rotation mode)
   remote.sh            remote master (internal --remote-master mode: HAProxy only)
   run.sh               orchestration, summary, hold (--hold), stop (--kill / --shutdown)
@@ -43,11 +45,12 @@ sources/
   privoxy.sh           per-instance Privoxy config body
   haproxy.sh           HAProxy config/backend/server bodies
   tor_expect.sh        expect script body (ControlPort NEWNYM)
+  dnsdist.sh           dnsdist policy + per-instance DNSPort backend body
 ```
 
 Runtime tree (created on every run, removed by `--kill`/`--shutdown`):
-`/tmp/g4sp4rz1nh0/` with `tor/`, `privoxy/`, `haproxy/`,
-`startup.log`, `access.log`.
+`/tmp/g4sp4rz1nh0/` with `tor/`, `privoxy/`, `haproxy/`, `dnsdist.conf`,
+`proxychains.conf`, `startup.log`, `access.log`.
 
 # Usage (system)
 
@@ -74,7 +77,35 @@ not `none`.
 
 Browser/tool entry points (defaults, conf.d/g4sp4rz1nh0.conf): SOCKS
 `127.0.0.1:63535`, HTTP `127.0.0.1:63536`, HAProxy stats
-`http://127.0.0.1:63537/g4sp4rz1nh0_tor_status`.
+`http://127.0.0.1:63537/g4sp4rz1nh0_tor_status`, DNS load balancer
+`127.0.0.1:5353` (UDP/TCP, dnsdist; see below).
+
+# Client helpers (P1)
+
+- DNS load balancing (dnsdist): `dns_lb_enabled="yes"` starts dnsdist on
+  `127.0.0.1:5353` (inside Docker the wrapper binds `0.0.0.0` and publishes
+  the port on `g4sp4rz1nh0_docker_host_address`, both UDP and TCP) and
+  allocates one `DNSPort` (5299+) per TOR instance; dnsdist balances every
+  DNS query over all instances with TOR-DNS health checks. Point your
+  resolver/tools at it to avoid local DNS leaks (`dig @127.0.0.1 -p 5353
+  example.com`). Set `dns_lb_enabled="no"` to disable (DNSPort is then not
+  emitted and dnsdist is not required).
+- Proxychains: every run writes `/tmp/g4sp4rz1nh0/proxychains.conf`
+  (strict_chain, proxy_dns, master HTTP proxy on 63536) and also installs it
+  at `proxychains_file` (`~/.proxychains/proxychains.conf`) when HOME is
+  writable; in the read-only container only the runtime copy is written.
+- Shell proxy environment: `configure_shell_proxy` writes `http_proxy`,
+  `https_proxy`, `ftp_proxy`, `rsync_proxy` (master HTTP port), `all_proxy`
+  (`socks5h://` master SOCKS port — remote DNS) and `no_proxy` with the full
+  RFC1918/loopback/CPE/reserved CIDR list into `~/.bashrc` (skipped when
+  not writable, e.g. read-only container).
+- TOR upstream proxy chaining: `tor_https_proxy` (`host:port`) and optional
+  `tor_https_proxy_auth` (`user:pass`) in conf emit `HTTPSProxy` /
+  `HTTPSProxyAuthenticator` in every torrc — chain TOR OR traffic through
+  another proxy/VPS layer for the layered SPLITTER NETWORK topology.
+- Browser hardening: `support/user.js` (arkenfox-based, from upstream
+  splitter) hardens Firefox (remote DNS through SOCKS, WebRTC off, prefetch
+  off, etc.). Copy it into a dedicated Firefox profile directory.
 
 # Usage (Docker — recommended)
 

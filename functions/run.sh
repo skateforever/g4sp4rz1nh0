@@ -81,6 +81,10 @@ show_g4sp4rz1nh0_summary(){
     echo "     3) Set the: "
     echo "          3.1) HTTP proxy http://${advertise_addr}:${haproxy_master_proxy_port} in your web browser and enjoy!" | tee -a "${g4sp4rz1nh0_access_log}"
     echo "          3.2) Socks proxy socks5://${advertise_addr}:${haproxy_master_socks_port} in your web browser and enjoy!" | tee -a "${g4sp4rz1nh0_access_log}"
+    echo "     4) Proxychains config: ${g4sp4rz1nh0_dir_temp_files}/proxychains.conf"
+    if [[ "${dns_lb_enabled}" == "yes" ]]; then
+        echo "     5) DNS load balancer (dnsdist): ${advertise_addr}:${dns_lb_port} udp/tcp (point dig: dig @${advertise_addr} -p ${dns_lb_port} example.com)"
+    fi
     echo " "
     echo "=============================================================================================================="
     echo "Number of countries        : ${countries}"
@@ -104,9 +108,10 @@ run_g4sp4rz1nh0(){
     prepare_runtime_secrets
     init_tor_runtime_vars
 
-    # Creating the initial haproxy service configuration + TOR backend
+    # Creating the initial haproxy + dnsdist service configurations
     create_haproxy_config
     add_haproxy_tor_backend
+    create_dnsdist_config
 
     # Start the TOR instances. -re none keeps TOR free inside accepted_countries
     # (countries groups only define how many instances are started); otherwise
@@ -124,6 +129,7 @@ run_g4sp4rz1nh0(){
     fi
     start_tor_per_country
     printf '%s\n' "${my_country_list}" > "${tor_current_country_list}"
+    start_dnsdist
 
     tor_total_instances=$(( countries * instances_per_country ))
 
@@ -138,6 +144,10 @@ run_g4sp4rz1nh0(){
 
     # HAProxy startup
     start_haproxy
+
+    # Client helper files (proxychains.conf + shell proxy env)
+    create_proxychains_config
+    configure_shell_proxy
 
     # Show the status screen while loading the TOR INSTANCES
     show_g4sp4rz1nh0_summary

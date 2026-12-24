@@ -19,6 +19,10 @@ check_binaries(){
             ((count += 1))
         fi
     done
+    if [[ "${dns_lb_enabled}" == "yes" ]] && ! command -v dnsdist > /dev/null 2>&1; then
+        echo -e "The ${red}dnsdist does not exist${reset} on the system (required while dns_lb_enabled=\"yes\")!"
+        ((count += 1))
+    fi
 
     if [ "${count}" -gt 0 ]; then
         echo -e "Please, ${yellow}make sure${reset} you got all tools (binaries and scripts)."
@@ -38,6 +42,8 @@ file with the path for the binaries.
     2) tor         --> https://www.torproject.org/
     3) privoxy     --> https://www.privoxy.org/
     4) expect      --> https://core.tcl-lang.org/expect/index
+    5) dnsdist     --> https://dnsdist.org/ (DNS load balancer; needed while dns_lb_enabled=\"yes\")
+    6) proxychains-ng (optional, client-side; tool only generates its config)
 
   Only for setup remote infrastructure (handled by g4sp4rz1nh0-docker -r and
   --provision <subcommand> on the operator host: support/terraform/ + support/ansible/)

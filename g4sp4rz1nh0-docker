@@ -177,6 +177,11 @@ start_container(){
         -p "${g4sp4rz1nh0_docker_host_address}:${haproxy_master_socks_port}:${haproxy_master_socks_port}"
         -p "${g4sp4rz1nh0_docker_host_address}:${haproxy_master_proxy_port}:${haproxy_master_proxy_port}"
         -p "${g4sp4rz1nh0_docker_host_address}:${haproxy_master_proxy_stat_port}:${haproxy_master_proxy_stat_port}")
+    if [[ "${dns_lb_enabled}" == "yes" ]]; then
+        _run_args+=(-e "DNS_LB_LISTEN_ADDR=0.0.0.0"
+            -p "${g4sp4rz1nh0_docker_host_address}:${dns_lb_port}:${dns_lb_port}/udp"
+            -p "${g4sp4rz1nh0_docker_host_address}:${dns_lb_port}:${dns_lb_port}/tcp")
+    fi
     if [[ -n "${g4sp4rz1nh0_docker_memory}" ]]; then
         _run_args+=(--memory "${g4sp4rz1nh0_docker_memory}")
     fi

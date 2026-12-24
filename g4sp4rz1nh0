@@ -51,7 +51,7 @@ apply_env_overrides
 
 # Checking if the essential functions are there
 for file in check_binaries.sh usage.sh message.sh menu.sh check_execution.sh check_structure.sh \
-    haproxy.sh tor.sh privoxy.sh watchdog.sh remote.sh run.sh; do
+    haproxy.sh tor.sh privoxy.sh dns.sh watchdog.sh remote.sh run.sh; do
     _function="${g4sp4rz1nh0_path}/functions/${file}"
     if [ -s "${_function}" ]; then
         source "${_function}"
@@ -65,7 +65,7 @@ done
 unset file _function
 
 # Source the config bodies rendered per component (TOR, Privoxy, HAProxy).
-for source_file in torrc.sh privoxy.sh haproxy.sh tor_expect.sh; do
+for source_file in torrc.sh privoxy.sh haproxy.sh tor_expect.sh dnsdist.sh; do
     _source="${g4sp4rz1nh0_path}/sources/${source_file}"
     if [ -s "${_source}" ]; then
         source "${_source}"

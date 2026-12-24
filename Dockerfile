@@ -10,11 +10,13 @@ RUN apt-get update \
       bash \
       ca-certificates \
       coreutils \
+      dnsdist \
       expect \
       haproxy \
       iproute2 \
       privoxy \
       procps \
+      proxychains4 \
       tor \
  && rm -rf /var/lib/apt/lists/*
 

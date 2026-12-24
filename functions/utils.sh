@@ -40,7 +40,7 @@ reset_vars(){
     unset load_balancing_algorithm haproxy_http_reuse
     unset my_country_list
     unset rand_pass tor_pass
-    unset tor_current_instance tor_current_socks_port tor_current_control_port
+    unset tor_current_instance tor_current_socks_port tor_current_control_port tor_current_dns_port
     unset torrc_strict_nodes tor_total_instances
     unset privoxy_current_instance privoxy_current_port privoxy_current_tor_socks_port
     unset next_port_available tor_expect_control_port
@@ -53,7 +53,7 @@ reset_vars(){
 # container). Bash 3.2-safe indirect expansion.
 apply_env_overrides(){
     local _var _upper _value
-    for _var in haproxy_listen_addr remote_upstream_socks remote_upstream_http; do
+    for _var in haproxy_listen_addr dns_lb_listen_addr remote_upstream_socks remote_upstream_http; do
         _upper="$(printf '%s' "${_var}" | tr '[:lower:]' '[:upper:]')"
         _value="${!_upper}"
         if [[ -n "${_value}" ]]; then
@@ -118,21 +118,59 @@ prepare_runtime_secrets(){
     fi
 }
 
-# configure_shell_proxy — exports the HAProxy HTTP proxy in the user's bashrc.
-# Not wired to any CLI option yet (kept from the original script; fixed the
-# hardcoded /home path and the https_proxy scheme).
+# create_proxychains_config — writes the proxychains-ng config pointing at the
+# master HTTP proxy (strict_chain + proxy_dns so DNS is resolved through TOR).
+# Always writes the runtime copy; also updates proxychains_file when HOME is
+# writable (skipped silently in the read-only container).
+create_proxychains_config(){
+    local runtime_file="${g4sp4rz1nh0_dir_temp_files}/proxychains.conf"
+    local target_dir
+    if ! cat > "${runtime_file}" <<EOF
+strict_chain
+proxy_dns
+tcp_read_time_out ${minimum_timeout}
+tcp_connect_time_out ${minimum_timeout}
+[ProxyList]
+http 127.0.0.1 ${haproxy_master_proxy_port}
+EOF
+    then
+        message_error "Could not create the proxychains config ${runtime_file}."
+        return 1
+    fi
+    chmod 600 "${runtime_file}" 2>/dev/null
+    if [[ -n "${proxychains_file}" ]]; then
+        target_dir="$(dirname "${proxychains_file}")"
+        if mkdir -p "${target_dir}" 2>/dev/null && cp "${runtime_file}" "${proxychains_file}" 2>/dev/null; then
+            chmod 600 "${proxychains_file}" 2>/dev/null
+            message_info "Proxychains config written: ${proxychains_file}"
+        else
+            message_info "Proxychains config kept at ${runtime_file} (${proxychains_file} is not writable)."
+        fi
+    fi
+}
+
+# configure_shell_proxy — exports the master proxy env vars in ~/.bashrc
+# (http/https/ftp/rsync -> master HTTP proxy, all_proxy -> master SOCKSv5h
+# with remote DNS, no_proxy -> full RFC1918/reserved CIDR list). Skips when
+# ~/.bashrc is not writable (read-only container).
 configure_shell_proxy(){
     local bashrc_file="${HOME}/.bashrc"
     local tmp_bashrc="${bashrc_file}.g4sp4rz1nh0.tmp"
-    grep -Ev "Proxies.*TOR|no_proxy|all_proxy|http_proxy|https_proxy|ftp_proxy|rsync_proxy" "${bashrc_file}" > "${tmp_bashrc}" 2>/dev/null
+    if ! ( : > "${tmp_bashrc}" ) 2>/dev/null; then
+        return 0
+    fi
+    if [[ -f "${bashrc_file}" ]]; then
+        grep -Ev "Proxies.*TOR|no_proxy|all_proxy|http_proxy|https_proxy|ftp_proxy|rsync_proxy" "${bashrc_file}" > "${tmp_bashrc}" 2>/dev/null || true
+    fi
     {
         echo "# Proxies TOR"
         echo "export no_proxy=${tor_do_not_proxy}"
-        echo "export all_proxy=http://127.0.0.1:${haproxy_master_proxy_port}"
+        echo "export all_proxy=socks5h://127.0.0.1:${haproxy_master_socks_port}"
         echo "export http_proxy=http://127.0.0.1:${haproxy_master_proxy_port}"
         echo "export https_proxy=http://127.0.0.1:${haproxy_master_proxy_port}"
         echo "export ftp_proxy=http://127.0.0.1:${haproxy_master_proxy_port}"
         echo "export rsync_proxy=http://127.0.0.1:${haproxy_master_proxy_port}"
     } >> "${tmp_bashrc}"
     mv -f "${tmp_bashrc}" "${bashrc_file}"
+    message_info "Shell proxy environment exported in ${bashrc_file} (open a new shell or source it)."
 }

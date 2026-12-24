@@ -100,4 +100,15 @@ EOF
     if [[ -n "${tor_conflux_client_ux}" ]]; then
         echo "ConfluxClientUX ${tor_conflux_client_ux}"
     fi
+    # Optional DNSPort per instance (dnsdist load balances over them).
+    if [[ "${dns_lb_enabled}" == "yes" && -n "${tor_current_dns_port}" ]]; then
+        echo "DNSPort ${tor_listen_addr}:${tor_current_dns_port}"
+    fi
+    # Optional upstream proxy for TOR OR connections (layered VPS/proxy chain).
+    if [[ -n "${tor_https_proxy}" ]]; then
+        echo "HTTPSProxy ${tor_https_proxy}"
+        if [[ -n "${tor_https_proxy_auth}" ]]; then
+            echo "HTTPSProxyAuthenticator ${tor_https_proxy_auth}"
+        fi
+    fi
 }
