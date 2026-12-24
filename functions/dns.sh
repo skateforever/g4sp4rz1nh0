@@ -37,7 +37,7 @@ start_dnsdist(){
         message_error "dnsdist configuration ${dns_lb_cfg} is missing or empty."
         exit 1
     fi
-    "${dns_lb_path}" --disable-syslog -C "${dns_lb_cfg}" --local="${dns_lb_listen_addr}:${dns_lb_port}" >> "${g4sp4rz1nh0_startup_log}" 2>&1 &
+    "${dns_lb_path}" --disable-syslog --supervised -C "${dns_lb_cfg}" --local="${dns_lb_listen_addr}:${dns_lb_port}" >> "${g4sp4rz1nh0_startup_log}" 2>&1 &
     disown 2>/dev/null
     sleep 1
 }
