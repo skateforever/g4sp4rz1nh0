@@ -17,6 +17,14 @@
 g4sp4rz1nh0_path="$(cd "$(dirname "$0")" && pwd)"
 [[ -s "${g4sp4rz1nh0_path}/functions/utils.sh" ]] && source "${g4sp4rz1nh0_path}/functions/utils.sh"
 [[ -s "${g4sp4rz1nh0_path}/functions/message.sh" ]] && source "${g4sp4rz1nh0_path}/functions/message.sh"
+[[ -s "${g4sp4rz1nh0_path}/functions/usage.sh" ]] && source "${g4sp4rz1nh0_path}/functions/usage.sh"
+
+# Show the branded banner like collector-docker on every wrapper invocation
+# (help, errors, start, status, shutdown...). The entry script prints its own
+# banner inside the container logs; wait_for_summary starts at "Tips:", so it
+# is not repeated in the operator console. --validate-proxies execs the entry
+# on the host with G4SP4RZ1NH0_NO_BANNER=1 to avoid a second banner.
+type banner > /dev/null 2>&1 && banner
 
 # Preflight: required config files under conf.d (alerts with the template
 # copy command when something is missing).
@@ -57,44 +65,7 @@ require_tools(){
 }
 
 g4sp4rz1nh0_docker_usage(){
-    cat <<EOF
-Usage:
-  ${0} -i 2 -c 5 -re exit -l [-p]          Run the local stack in a container (args go to g4sp4rz1nh0)
-  ${0} -i 2 -c 5 -re speed -l -p           Same, with the --paranoid country rotation watchdog
-  ${0} -r -i 2 -c 5 -re exit [-p]          Remote fleet: deploy/start every node in remote_nodes,
-                                           open SSH tunnels and front them with a local HAProxy master
-  ${0} --provision <subcommand>            Terraform/Ansible provisioning of the VPS fleet:
-                                             plan      terraform plan (support/terraform/)
-                                             apply     create the VPS (support/terraform/)
-                                             output    show IPs / ssh targets (support/terraform/)
-                                             configure run ansible-playbook (Docker + host VPN)
-                                             destroy   destroy the VPS (support/terraform/)
-  ${0} --shutdown                          Stop local container + remote master/tunnels/nodes (if configured)
-  ${0} --status                            Show local container + remote master/tunnels/nodes (if configured)
-  ${0} --proxychains                       Generate the HOST-side proxychains.conf for the published endpoints
-  ${0} --logs                              Follow the local container logs
-  ${0} --image-build                       Build the image (${g4sp4rz1nh0_docker_image})
-  ${0} --image-rm                          Remove the local image
-  ${0} -h | --help                         Show this help
-
-Every g4sp4rz1nh0 option (-c/-i/-re/-p/-k/-sd) is passed through to the
-container (local) or to every node (remote). Container/image/platform/bind
-address/ports/limits, remote_nodes, tunnel ports and provision settings all
-come from conf.d/g4sp4rz1nh0.conf.
-
-Host-facing browser/tool endpoints (published on g4sp4rz1nh0_docker_host_address
-and printed/written using g4sp4rz1nh0_docker_proxy_address): SOCKS5
-${g4sp4rz1nh0_docker_host_address}:${haproxy_master_socks_port}, HTTP
-${g4sp4rz1nh0_docker_host_address}:${haproxy_master_proxy_port}, stats
-${g4sp4rz1nh0_docker_host_address}:${haproxy_master_proxy_stat_port}${haproxy_master_proxy_stat_uri}.
-Host proxychains.conf: ${proxychains_file} (proxychains_file/host_proxychains_type
-in conf; regenerated at start and by --proxychains).
-
-VPN: this wrapper does NOT manage the VPN at runtime — it stays on the host
-(full tunnel). --provision configure only installs the VPN config you drop in
-support/ansible/vpn_configs/ (see support/ansible/README.md). Terraform needs HCLOUD_TOKEN in
-the environment (Hetzner Cloud provider, see support/terraform/).
-EOF
+    g4sp4rz1nh0_usage_body with-docker
 }
 
 docker_platform(){
@@ -145,8 +116,9 @@ ensure_image(){
 wait_for_summary(){
     local container="$1" waited=0 timeout="${g4sp4rz1nh0_docker_startup_timeout:-60}" state
     while true; do
-        if docker logs "${container}" 2>&1 | grep -q ">> Tips:"; then
-            docker logs "${container}" 2>&1 | awk '/>> Tips:/{found=1} found'
+        # message_info wraps ">>" in ANSI colors, so match the plain "Tips:" text.
+        if docker logs "${container}" 2>&1 | grep -q "Tips:"; then
+            docker logs "${container}" 2>&1 | awk '/Tips:/{found=1} found'
             return 0
         fi
         state="$(docker ps -a --filter "name=^/${container}$" --format '{{.State}}' 2>/dev/null | head -n 1)"
@@ -165,17 +137,44 @@ wait_for_summary(){
     done
 }
 
+# container_runtime_mode <container> — proxy_mode persisted by the running
+# entry script (empty when unavailable, e.g. remote master container).
+container_runtime_mode(){
+    local container="$1"
+    [[ -n "${g4sp4rz1nh0_proxy_mode_file}" ]] || return 0
+    docker exec "${container}" cat "${g4sp4rz1nh0_proxy_mode_file}" 2>/dev/null | tr -d '[:space:]'
+}
+
+# container_socks_frontend_disabled <container> — true when the running entry
+# wrote the marker that the SOCKS frontend was omitted (HTTP-only external list).
+container_socks_frontend_disabled(){
+    local container="$1"
+    docker exec "${container}" test -f "${g4sp4rz1nh0_dir_temp_files}/.socks_frontend_disabled" >/dev/null 2>&1
+}
+
 # write_host_proxychains — generates the HOST-side proxychains-ng config
 # pointing at the published master proxy endpoints (address from
 # g4sp4rz1nh0_advertise_address, ports published by the wrapper). Written at
 # stack start and by --proxychains.
 write_host_proxychains(){
-    local addr file dir tmp line proxy_kind
+    local addr file dir tmp line proxy_kind runtime_mode="" socks_disabled="no"
     addr="$(g4sp4rz1nh0_advertise_address)"
     file="${proxychains_file:-${HOME}/.proxychains/proxychains.conf}"
     proxy_kind="${host_proxychains_type:-http}"
+    runtime_mode="$(container_runtime_mode "${g4sp4rz1nh0_docker_container}")"
+    if [[ "${runtime_mode}" == "external" ]] && container_socks_frontend_disabled "${g4sp4rz1nh0_docker_container}"; then
+        socks_disabled="yes"
+    fi
     case "${proxy_kind}" in
-        socks5|socks) proxy_kind="socks5"; line="socks5 ${addr} ${haproxy_master_socks_port}" ;;
+        socks5|socks)
+            if [[ "${socks_disabled}" == "yes" ]]; then
+                message_info "SOCKS5 disabled; proxychains uses HTTP ${addr}:${haproxy_master_proxy_port}"
+                proxy_kind="http"
+                line="http ${addr} ${haproxy_master_proxy_port}"
+            else
+                proxy_kind="socks5"; line="socks5 ${addr} ${haproxy_master_socks_port}"
+            fi
+            ;;
         *) proxy_kind="http"; line="http ${addr} ${haproxy_master_proxy_port}" ;;
     esac
     dir="$(dirname "${file}")"
@@ -209,21 +208,59 @@ EOF
 # print_host_endpoints — host-facing IP:PORT summary for collector/other tools
 # and for the generated proxychains.conf (address = advertise address).
 print_host_endpoints(){
-    local addr bind
+    local addr bind runtime_mode="" socks_disabled="no"
     addr="$(g4sp4rz1nh0_advertise_address)"
     bind="${g4sp4rz1nh0_docker_host_address:-127.0.0.1}"
+    runtime_mode="$(container_runtime_mode "${g4sp4rz1nh0_docker_container}")"
+    if [[ "${runtime_mode}" == "external" ]] && container_socks_frontend_disabled "${g4sp4rz1nh0_docker_container}"; then
+        socks_disabled="yes"
+    fi
     echo "Host-facing proxy endpoints (bind ${bind}):"
     echo "  HTTP proxy   : http://${addr}:${haproxy_master_proxy_port}"
-    echo "  SOCKS5 proxy : socks5h://${addr}:${haproxy_master_socks_port}"
+    if [[ "${socks_disabled}" == "yes" ]]; then
+        echo "  SOCKS5 proxy : disabled in proxy_mode=external (no no-auth SOCKS5 external proxy)"
+    else
+        echo "  SOCKS5 proxy : socks5h://${addr}:${haproxy_master_socks_port}"
+    fi
     echo "  Stats        : http://${addr}:${haproxy_master_proxy_stat_port}${haproxy_master_proxy_stat_uri}"
-    if [[ "${dns_lb_enabled}" == "yes" ]]; then
+    if [[ "${dns_lb_enabled}" == "yes" && "${runtime_mode}" != "external" ]]; then
         echo "  DNS LB       : ${addr}:${dns_lb_host_port:-${dns_lb_port}} (udp/tcp)"
     fi
     echo "  Proxychains  : ${proxychains_file:-${HOME}/.proxychains/proxychains.conf}"
-    echo "  Env          : export http_proxy=http://${addr}:${haproxy_master_proxy_port} https_proxy=http://${addr}:${haproxy_master_proxy_port} all_proxy=socks5h://${addr}:${haproxy_master_socks_port}"
-    echo "  Collector    : HTTP proxy http://${addr}:${haproxy_master_proxy_port} | SOCKS5 ${addr}:${haproxy_master_socks_port}"
+    if [[ "${socks_disabled}" == "yes" ]]; then
+        echo "  Env          : http_proxy=http://${addr}:${haproxy_master_proxy_port}"
+        echo "                 https_proxy=http://${addr}:${haproxy_master_proxy_port}"
+        echo "  Collector    : HTTP proxy http://${addr}:${haproxy_master_proxy_port}"
+    else
+        echo "  Env          : http_proxy=http://${addr}:${haproxy_master_proxy_port}"
+        echo "                 https_proxy=http://${addr}:${haproxy_master_proxy_port}"
+        echo "                 all_proxy=socks5h://${addr}:${haproxy_master_socks_port}"
+        echo "  Collector    : HTTP proxy http://${addr}:${haproxy_master_proxy_port} | SOCKS5 ${addr}:${haproxy_master_socks_port}"
+    fi
     if [[ "${bind}" == "0.0.0.0" || "${bind}" == "::" ]]; then
         echo "  (0.0.0.0 bind: host tools can also use 127.0.0.1; other containers use host.docker.internal or the host IP)"
+    fi
+}
+
+# copy_validated_proxies_from_container <container> — pulls the validated
+# external proxy list out of the container tmpfs to the host-side path.
+copy_validated_proxies_from_container(){
+    local container="$1" host_file="${external_proxies_host_validated_file}" host_dir tmp_file
+    [[ -n "${container}" && -n "${host_file}" ]] || return 0
+    host_dir="$(dirname "${host_file}")"
+    tmp_file="${host_file}.tmp"
+    mkdir -p "${host_dir}" 2>/dev/null || return 0
+    rm -f "${tmp_file}" 2>/dev/null
+    # docker cp cannot read tmpfs paths (the runtime tree under /tmp), so read
+    # the validated list with docker exec cat from the running container.
+    if docker exec "${container}" cat "${external_proxies_validated_file}" > "${tmp_file}" 2>/dev/null && [[ -s "${tmp_file}" ]]; then
+        chmod 600 "${tmp_file}" 2>/dev/null
+        if mv -f "${tmp_file}" "${host_file}" 2>/dev/null; then
+            message_info "Validated proxy list copied to host"
+            echo "       ${host_file}"
+        fi
+    else
+        rm -f "${tmp_file}" 2>/dev/null
     fi
 }
 
@@ -274,6 +311,7 @@ start_container(){
     fi
     message_ok "Container '${g4sp4rz1nh0_docker_container}' started."
     wait_for_summary "${g4sp4rz1nh0_docker_container}"
+    copy_validated_proxies_from_container "${g4sp4rz1nh0_docker_container}"
     write_host_proxychains || true
     print_host_endpoints
 }
@@ -647,7 +685,7 @@ provision(){
 
 if [[ $# -eq 0 ]]; then
     g4sp4rz1nh0_docker_usage
-    exit 1
+    exit 0
 fi
 
 case "$1" in
@@ -686,6 +724,10 @@ case "$1" in
         write_host_proxychains || exit 1
         print_host_endpoints
         exit 0
+        ;;
+    --validate-proxies)
+        shift
+        G4SP4RZ1NH0_NO_BANNER=yes exec "${g4sp4rz1nh0_path}/g4sp4rz1nh0" --validate-proxies "$@"
         ;;
     --image-build)
         build_image

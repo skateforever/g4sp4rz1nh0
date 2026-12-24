@@ -49,6 +49,7 @@ tor_used_country_list="${tor_dir_temp_files}/used_country_list.txt"
 # Persisted so --status / --status-loop (fresh entry invocations without -re)
 # can show the relay enforcing mode of the running stack.
 tor_relay_enforcing_mode_file="${tor_dir_temp_files}/.relay_enforcing_mode"
+g4sp4rz1nh0_proxy_mode_file="${g4sp4rz1nh0_dir_temp_files}/.proxy_mode"
 
 # docker (host-side wrapper g4sp4rz1nh0-docker)
 # The wrapper reads this same file: image/container names, published bind
@@ -145,6 +146,9 @@ provision_ansible_playbook="playbook.yml"
 # Continue the run even when not every TOR instance reports Bootstrapped
 # 100% before the countdown ends (yes) or abort and clean up (no).
 release_tor_instance_ready_count="yes"
+# Seconds to wait for every TOR instance to log "Bootstrapped 100%" before
+# releasing the wait (release_tor_instance_ready_count=yes) or aborting.
+tor_ready_timeout="300"
 
 # countries
 # Comma-separated TOR country codes in the "{CC}" form TOR expects. Each
@@ -181,9 +185,11 @@ haproxy_master_socks_port="63535"
 haproxy_master_proxy_port="63536"
 haproxy_master_proxy_stat_port="63537"
 haproxy_master_proxy_stat_uri="/g4sp4rz1nh0_tor_status"
-# Health-check target used against each PRIVOXY_INSTANCE (layer7). The Host
-# header is derived from this URL by the HAProxy template.
-haproxy_health_check_url="https://www.google.com/"
+# Health-check target used against each PRIVOXY_INSTANCE (layer7). Must be an
+# http:// URL: HAProxy sends it as a plain HTTP request line to Privoxy (https
+# would be rejected as an invalid proxy request). The Host header is derived
+# from this URL by the HAProxy template.
+haproxy_health_check_url="http://check.torproject.org/"
 haproxy_health_check_max_fail="1"
 # HTTP (privoxy) check verifies an actual page fetch through TOR, so rise 3
 # at 12s avoids flapping on a single slow exit.
@@ -197,6 +203,11 @@ haproxy_health_check_min_success_socks="10"
 # Client timeout for the HAProxy frontends (seconds). Bounded so a stuck
 # client/retry loop cannot hold connections for hours.
 haproxy_master_client_timeout="60"
+# Default HAProxy balancing/http-reuse; -re overrides these (roundrobin/never
+# for entry/exit/none, leastconn/safe for speed). Needed when -re is omitted
+# (proxy_mode=external).
+load_balancing_algorithm="roundrobin"
+haproxy_http_reuse="never"
 
 # privoxy
 # One privoxy per TOR instance (HTTP -> TOR SOCKS5). Privoxy's
@@ -275,6 +286,41 @@ include_security_headers_in_http_response="no"
 # NETWORK). Empty = disabled.
 tor_https_proxy=""
 tor_https_proxy_auth=""
+
+# external proxies — run with a validated pool of third-party proxies instead
+# of TOR (isolated) or alongside TOR. WARNING: public/free proxies can break
+# opsec/anonymity and log or inject traffic; use only when a test requires it.
+#   proxy_mode="tor"      current behavior (only TOR instances)
+#   proxy_mode="external" no TOR at all: only validated external proxies
+#   proxy_mode="both"     TOR instances + validated external proxies in the
+#                         same HAProxy master (parallel)
+# CLI overrides: -pm|--proxy-mode <tor|external|both> and -pl|--proxy-list <file>.
+proxy_mode="tor"
+# Candidate list file (one proxy per line: [http://|socks5://][user:pass@]host:port;
+# # comments and blank lines ignored). Bare host:port is treated as http://.
+external_proxies_file="${g4sp4rz1nh0_path}/support/proxies/proxies.txt"
+# Optional extra sources: plain-text URLs (curl) and/or local files with the
+# same line format (plain-text list sites: https://.../http.txt).
+external_proxy_sources=()
+# Validation: only proxies that actually work are written to the validated
+# list (sorted by latency) and used by the stack. required_success out of
+# attempts must reach the validation URL with HTTP 1xx-3xx and latency <=
+# max_latency_ms (0 disables the latency filter).
+external_proxy_validation_url="https://www.google.com/"
+external_proxy_validation_attempts="2"
+external_proxy_validation_required_success="2"
+external_proxy_validation_timeout="8"
+external_proxy_validation_workers="10"
+external_proxy_max_latency_ms="5000"
+# Maximum number of validated proxies started as Privoxy instances/backends.
+external_proxy_max_active="50"
+# Per-external-proxy Privoxy instances (HTTP frontend) start at this port.
+external_privoxy_start_port="8499"
+external_proxies_candidates_file="${g4sp4rz1nh0_dir_temp_files}/proxies_candidates.txt"
+external_proxies_validated_file="${g4sp4rz1nh0_dir_temp_files}/proxies_validated.txt"
+# Host-side copy written by --validate-proxies / wrapper when writable
+# (skipped inside the read-only container where the repo mount is read-only).
+external_proxies_host_validated_file="${g4sp4rz1nh0_path}/support/proxies/validated.txt"
 
 # tor tuning (torrc directives) — defaults tuned for OPSEC + SPEED.
 # Rationale for each group is documented in README.md ("TOR opsec + speed

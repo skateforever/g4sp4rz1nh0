@@ -37,13 +37,20 @@ listen stats
     stats  auth ${user_id}:${rand_pass}
     stats  enable
     stats  hide-version
-    stats  realm Ghost\ Busters
+    stats  realm Ghost\\ Busters
     stats  uri ${haproxy_master_proxy_stat_uri}
     stats refresh 2s
+EOF
+    if [[ "${haproxy_enable_socks_frontend:-yes}" == "yes" ]]; then
+cat <<EOF
 
 frontend MASTER_SOCKS
     bind ${haproxy_listen_addr}:${haproxy_master_socks_port}
     default_backend TOR_INSTANCES
+EOF
+    fi
+    if [[ "${haproxy_enable_http_frontend:-yes}" == "yes" ]]; then
+cat <<EOF
 
 frontend MASTER_PROXY
     bind ${haproxy_listen_addr}:${haproxy_master_proxy_port}
@@ -52,6 +59,7 @@ frontend MASTER_PROXY
 $(haproxy_security_headers_body)
 $(haproxy_spoof_tor_browser_headers_body)
 EOF
+    fi
 }
 
 # haproxy_spoof_tor_browser_headers_body — optional plaintext-HTTP request
@@ -126,6 +134,14 @@ printf '    server TOR_INSTANCE_%s %s:%s check inter %s fall %s rise %s observe 
     "$1" "${tor_listen_addr}" "$2" "${haproxy_health_check_interval_socks}" "${haproxy_health_check_max_fail}" "${haproxy_health_check_min_success_socks}" "${max_concurrent_request}"
 }
 
+# haproxy_tor_external_server_line <index> <host> <port> — external SOCKS5
+# proxy added to the SOCKS backend (only no-auth SOCKS5 proxies are added
+# here: HAProxy mode tcp cannot inject a SOCKS5 user:pass handshake).
+haproxy_tor_external_server_line(){
+printf '    server EXT_SOCKS_INSTANCE_%s %s:%s check inter %s fall %s rise %s observe layer4 minconn 1 maxconn %s\n' \
+    "$1" "$2" "$3" "${haproxy_health_check_interval_socks}" "${haproxy_health_check_max_fail}" "${haproxy_health_check_min_success_socks}" "${max_concurrent_request}"
+}
+
 # haproxy_health_check_host — host part of haproxy_health_check_url, used as
 # the Host header of the HTTP health checks.
 haproxy_health_check_host(){
@@ -154,10 +170,12 @@ backend PRIVOXY_INSTANCES
 EOF
 }
 
-# haproxy_privoxy_server_line <instance> <privoxy_port>
+# haproxy_privoxy_server_line <instance> <privoxy_port> [label]
+# label defaults to PRIVOXY_INSTANCE (external proxies pass EXT_PRIVOXY_INSTANCE).
 haproxy_privoxy_server_line(){
-printf '    server PRIVOXY_INSTANCE_%s %s:%s check inter %s fall %s rise %s observe layer7 minconn 1 maxconn %s\n' \
-    "$1" "${privoxy_listen_addr}" "$2" "${haproxy_health_check_interval_http}" "${haproxy_health_check_max_fail}" "${haproxy_health_check_min_success_http}" "${max_concurrent_request}"
+    local label="${3:-PRIVOXY_INSTANCE}"
+printf '    server %s_%s %s:%s check inter %s fall %s rise %s observe layer7 minconn 1 maxconn %s\n' \
+    "${label}" "$1" "${privoxy_listen_addr}" "$2" "${haproxy_health_check_interval_http}" "${haproxy_health_check_max_fail}" "${haproxy_health_check_min_success_http}" "${max_concurrent_request}"
 }
 
 # haproxy_remote_server_lines <endpoints_csv> <label> <layer4|layer7>

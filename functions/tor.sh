@@ -213,31 +213,33 @@ run_circuit_renewal_loop(){
 
 wait_tor_instances_ready(){
     local ready=0
-    local count_time="${tor_total_instances}"
+    local timeout="${tor_ready_timeout:-300}"
     local position=$(( countries + 40 ))
+    local elapsed=0
+    if [[ ! "${timeout}" =~ ^[0-9]+$ || "${timeout}" -lt 3 ]]; then
+        timeout=300
+    fi
     while [[ "${ready}" -lt "${tor_total_instances}" ]]; do
         ready=$(grep -l 'Bootstrapped 100%' "${tor_dir_temp_files}"/tor*/"${tor_logname}"* 2>/dev/null | wc -l | awk '{print $1}')
         tput cup "${position}" 0 2>/dev/null
-        echo -n "We have (${ready}) TOR instances READY to be used from total of (${tor_total_instances}) requested instances. Please wait... "
+        echo -n "TOR instances ready: ${ready}/${tor_total_instances} ... "
         # Check BEFORE sleeping/counting: all ready on this poll means done
-        # (the old order decremented the countdown and "released" even when
-        # ready == total on the very first check).
         [[ "${ready}" -ge "${tor_total_instances}" ]] && break
         sleep 3
-        count_time=$((count_time - 1))
-        if [[ "${count_time}" -le 0 ]]; then
+        elapsed=$((elapsed + 3))
+        if [[ "${elapsed}" -ge "${timeout}" ]]; then
             if [[ "${release_tor_instance_ready_count}" == "yes" ]]; then
                 echo -e "Stopped!\n"
-                message_info "We release the count of TOR instance to can use the others nodes."
-                message_info "The incomplete boot process of TOR instance, probably will be reloaded."
+                message_info "TOR ready timeout (${timeout}s): releasing the instance count so other nodes can be used."
+                message_info "Incomplete TOR instances keep bootstrapping in the background."
                 break
             else
                 echo "Fail!"
-                message_error "It was not possible to initialize all the instances of TOR, ending the execution of g4sp4rz1nh0."
+                message_error "It was not possible to initialize all TOR instances within ${timeout}s — ending g4sp4rz1nh0."
                 stop_g4sp4rz1nh0
                 exit 1
             fi
         fi
     done
-    [[ "${count_time}" -ne 0 ]] && echo "Done!"
+    [[ "${ready}" -ge "${tor_total_instances}" ]] && echo "Done!"
 }

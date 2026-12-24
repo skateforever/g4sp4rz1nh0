@@ -9,11 +9,12 @@
 #                                                           #
 #############################################################
 
-# privoxy_config_body — prints the privoxy config that forwards HTTP to the
-# TOR SOCKS5 port of the same instance number. Relies on the runtime globals
-# prepared by functions/privoxy.sh: privoxy_current_instance,
-# privoxy_current_port, privoxy_current_tor_socks_port.
-privoxy_config_body(){
+# privoxy_config_head [toggle] — common Privoxy settings shared by TOR and
+# external proxy instances (relies on privoxy_dir_temp_files). toggle defaults
+# to 0 (action processing off, fine for TOR); external HTTP-auth configs pass 1
+# so the actionsfile that injects Proxy-Authorization is actually applied.
+privoxy_config_head(){
+    local toggle_value="${1:-0}"
 cat <<EOF
 user-manual /usr/share/doc/PRIVOXY/user-manual
 confdir ${privoxy_dir_temp_files}
@@ -24,7 +25,7 @@ confdir ${privoxy_dir_temp_files}
 #debug 512
 #debug 16
 #debug 32768
-toggle 0
+toggle ${toggle_value}
 enable-remote-toggle  0
 enable-remote-http-toggle  0
 enable-edit-actions 0
@@ -35,7 +36,29 @@ keep-alive-timeout $((tor_circuit_stream_timeout + minimum_timeout))
 default-server-timeout $((tor_circuit_stream_timeout + minimum_timeout))
 socket-timeout $((tor_circuit_stream_timeout + minimum_timeout))
 connection-sharing 1
-listen-address  ${privoxy_listen_addr}:${privoxy_current_port}
-forward-socks5t / ${privoxy_listen_addr}:${privoxy_current_tor_socks_port} .
 EOF
+}
+
+# privoxy_config_body — TOR instance Privoxy: HTTP -> same instance TOR SOCKS5.
+privoxy_config_body(){
+    privoxy_config_head
+    echo "listen-address  ${privoxy_listen_addr}:${privoxy_current_port}"
+    echo "forward-socks5t / ${privoxy_listen_addr}:${privoxy_current_tor_socks_port} ."
+}
+
+# privoxy_external_config_body — external proxy Privoxy: HTTP -> external
+# HTTP proxy (forward) or external SOCKS5 proxy (forward-socks5, optional
+# user:pass@ credentials). Relies on external_privoxy_current_port,
+# external_privoxy_forward_line and optional external_privoxy_actionsfile.
+privoxy_external_config_body(){
+    local toggle_value="0"
+    if [[ -n "${external_privoxy_actionsfile}" ]]; then
+        toggle_value="1"
+    fi
+    privoxy_config_head "${toggle_value}"
+    if [[ -n "${external_privoxy_actionsfile}" ]]; then
+        echo "actionsfile ${external_privoxy_actionsfile}"
+    fi
+    echo "listen-address  ${privoxy_listen_addr}:${external_privoxy_current_port}"
+    echo "${external_privoxy_forward_line}"
 }

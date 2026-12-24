@@ -36,6 +36,18 @@ add_haproxy_privoxy_server(){
     haproxy_privoxy_server_line "$1" "$2" >> "${haproxy_master_proxy_cfg}"
 }
 
+# add_haproxy_external_privoxy_server <index> <port> — external-proxy Privoxy
+# instance added to the HTTP backend (server name EXT_PRIVOXY_INSTANCE_<n>).
+add_haproxy_external_privoxy_server(){
+    haproxy_privoxy_server_line "$1" "$2" "EXT_PRIVOXY_INSTANCE" >> "${haproxy_master_proxy_cfg}"
+}
+
+# add_haproxy_external_socks_server <index> <host> <port> — external SOCKS5
+# proxy added directly to the SOCKS backend (no-auth SOCKS5 only).
+add_haproxy_external_socks_server(){
+    haproxy_tor_external_server_line "$1" "$2" "$3" >> "${haproxy_master_proxy_cfg}"
+}
+
 start_haproxy(){
     if [ ! -s "${haproxy_master_proxy_cfg}" ]; then
         echo "The ${haproxy_master_proxy_cfg} file does not exist!"

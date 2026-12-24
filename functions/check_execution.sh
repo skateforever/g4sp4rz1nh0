@@ -11,6 +11,16 @@
 #############################################################
 
 check_execution(){
+    if [[ "${proxy_mode}" == "external" ]]; then
+        if [[ "${infra_type}" == "none" ]]; then
+            echo -e "Please inform the quantitative of parameters necessary to execute the $0!\n"
+            usage
+        fi
+        countries="${countries:-0}"
+        instances_per_country="${instances_per_country:-0}"
+        relay_enforcing_mode="${relay_enforcing_mode:-none}"
+        return 0
+    fi
     if [[ -z "${countries}" || -z "${instances_per_country}" || -z "${relay_enforcing_mode}" || "${infra_type}" == "none" ]]; then
         echo -e "Please inform the quantitative of parameters necessary to execute the $0!\n"
         usage

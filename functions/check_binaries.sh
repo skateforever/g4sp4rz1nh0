@@ -13,7 +13,7 @@
 check_binaries(){
     local count=0 binary
 
-    for binary in haproxy tor expect privoxy; do
+    for binary in haproxy tor expect privoxy curl; do
         if ! command -v "${binary}" > /dev/null 2>&1; then
             echo -e "The ${red}${binary} does not exist${reset} on the system!"
             ((count += 1))
@@ -42,8 +42,9 @@ file with the path for the binaries.
     2) tor         --> https://www.torproject.org/
     3) privoxy     --> https://www.privoxy.org/
     4) expect      --> https://core.tcl-lang.org/expect/index
-    5) dnsdist     --> https://dnsdist.org/ (DNS load balancer; needed while dns_lb_enabled=\"yes\")
-    6) proxychains-ng (optional, client-side; tool only generates its config)
+    5) curl        --> https://curl.se/ (external proxy validation + source fetch)
+    6) dnsdist     --> https://dnsdist.org/ (DNS load balancer; needed while dns_lb_enabled=\"yes\")
+    7) proxychains-ng (optional, client-side; tool only generates its config)
 
   Only for setup remote infrastructure (handled by g4sp4rz1nh0-docker -r and
   --provision <subcommand> on the operator host: support/terraform/ + support/ansible/)

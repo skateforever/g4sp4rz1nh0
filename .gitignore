@@ -10,3 +10,6 @@ support/terraform/*.tfplan
 support/ansible/vpn_configs/*
 !support/ansible/vpn_configs/.gitkeep
 support/ansible/hosts.ini
+
+# operator-supplied external proxy lists / validated outputs (may contain credentials)
+support/proxies/

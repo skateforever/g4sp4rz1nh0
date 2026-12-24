@@ -122,6 +122,66 @@ restrict with nftables if needed). Remote-fleet nodes are always started with
 loopback-only binds (`G4SP4RZ1NH0_BIND_ADDRESS=127.0.0.1`); only the
 operator-side master is published per this config.
 
+# External proxies (isolated or parallel to TOR)
+
+Use third-party proxies from list sites either **instead of TOR** (`-pm
+external`, no TOR instances, no dnsdist, `-p` rotation skipped, TOR flags
+optional) or **in parallel with TOR** (`-pm both`, merged into the same HAProxy
+master). Only proxies that actually work are used: candidates are really probed
+through `curl` before every external/both start, and only proxies with
+`external_proxy_validation_required_success` out of
+`external_proxy_validation_attempts` HTTP 1xx-3xx replies through
+`external_proxy_validation_url` and average latency <=
+`external_proxy_max_latency_ms` are written to the validated list (sorted by
+latency). The validated list is capped by `external_proxy_max_active` (default
+50) at activation time.
+
+```
+cp support/templates/proxies.txt.example support/proxies/proxies.txt   # manual copy
+# edit support/proxies/proxies.txt (http://[user:pass@]host:port, socks5://[user:pass@]host:port)
+./g4sp4rz1nh0-docker --validate-proxies                                 # host/curl standalone validation
+./g4sp4rz1nh0-docker -pm external -l                                    # isolated: replaces TOR
+./g4sp4rz1nh0-docker -i 2 -c 5 -re exit -l -pm both                     # parallel: TOR + external
+./g4sp4rz1nh0-docker -pm external -pl /path/to/custom-list.txt -l       # override candidate file
+```
+
+- Candidates: `external_proxies_file` (default
+  `support/proxies/proxies.txt`) plus optional `external_proxy_sources=()`
+  entries (http(s) URLs fetched with curl and/or local files; same line
+  format). `-pl|--proxy-list <file>` overrides `external_proxies_file`.
+  `support/proxies/` is gitignored because lists may contain credentials.
+- Validation output: `${external_proxies_validated_file}` inside the runtime
+  tree (`/tmp/g4sp4rz1nh0/proxies_validated.txt`) and a host copy at
+  `external_proxies_host_validated_file`
+  (`support/proxies/validated.txt`) written by `--validate-proxies` or pulled
+  from the container by the Docker wrapper after start.
+- Protocols: external HTTP proxies are fronted by one Privoxy per proxy
+  (`forward / host:port`; HTTP `user:pass@` credentials are injected through
+  an actionsfile with `Proxy-Authorization: Basic`), external SOCKS5 proxies
+  are fronted by Privoxy (`forward-socks5 / [user:pass@]host:port .`) and
+  no-auth SOCKS5 proxies are also added directly to the HAProxy SOCKS backend.
+  If every working proxy needs auth or is HTTP-only, the HAProxy SOCKS
+  frontend (`63535`) is omitted and only the HTTP frontend (`63536`) is
+  exposed; the summary/status says so.
+- `-pm external` uses only validated external proxies: no TOR processes, no
+  DNS LB, no circuit renewal/country rotation. `-pm both` keeps TOR behavior
+  and appends external Privoxy/SOCKS backends to the same HAProxy frontends;
+  DNS load balancing still covers only the TOR instances. In external mode
+  the wrapper omits the DNS LB / disabled SOCKS5 lines from the host endpoint
+  summary and falls back to HTTP in the host proxychains config when SOCKS5 is
+  unavailable. When external proxies only reach a specific test target, point
+  `haproxy_health_check_url` at a URL they can fetch so HAProxy keeps them UP
+  (otherwise layer7 checks can mark them DOWN and the master returns 503).
+- Config keys live in the external proxies section of
+  `conf.d/g4sp4rz1nh0.conf`: `proxy_mode`, `external_proxies_file`,
+  `external_proxy_sources`, validation URL/attempts/required_success/timeout/
+  workers/max_latency_ms/max_active, `external_privoxy_start_port`. CLI:
+  `-pm|--proxy-mode <tor|external|both>`, `-pl|--proxy-list <file>`,
+  `--validate-proxies`.
+- **Opsec warning:** public/free proxies can log, inject or modify traffic and
+  destroy anonymity. They are meant only for tests that explicitly require a
+  non-TOR egress; keep the VPN/firewall on the host as usual.
+
 # P2 runtime hardening
 
 - Country DataDirectory cache: `tor_country_datadir_cache="yes"` makes the

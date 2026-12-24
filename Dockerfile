@@ -10,6 +10,7 @@ RUN apt-get update \
       bash \
       ca-certificates \
       coreutils \
+      curl \
       dnsdist \
       expect \
       haproxy \
@@ -18,6 +19,7 @@ RUN apt-get update \
       procps \
       proxychains4 \
       tor \
+      tor-geoipdb \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/g4sp4rz1nh0

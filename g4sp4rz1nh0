@@ -26,7 +26,7 @@ for _arg in "$@"; do
         --country-rotation|--renew-circuits|--status-loop) _internal_mode="yes" ;;
     esac
 done
-[[ "${_internal_mode}" == "no" ]] && banner
+[[ "${_internal_mode}" == "no" && "${G4SP4RZ1NH0_NO_BANNER:-no}" != "yes" ]] && banner
 unset _arg
 
 reset_vars
@@ -55,7 +55,7 @@ apply_env_overrides
 
 # Checking if the essential functions are there
 for file in check_binaries.sh usage.sh message.sh menu.sh check_execution.sh check_structure.sh \
-    haproxy.sh tor.sh privoxy.sh dns.sh watchdog.sh remote.sh run.sh; do
+    haproxy.sh tor.sh privoxy.sh dns.sh external_proxies.sh watchdog.sh remote.sh run.sh; do
     _function="${g4sp4rz1nh0_path}/functions/${file}"
     if [ -s "${_function}" ]; then
         source "${_function}"
@@ -81,7 +81,16 @@ for source_file in torrc.sh privoxy.sh haproxy.sh tor_expect.sh dnsdist.sh; do
 done
 unset source_file _source
 
-check_binaries
+# --validate-proxies and -h|--help run before any service binary is needed
+# (only bash/curl/awk/sort/coreutils): skip check_binaries for those modes.
+_skip_binaries="no"
+for _arg in "$@"; do
+    case "${_arg}" in
+        --validate-proxies|-h|--help) _skip_binaries="yes" ;;
+    esac
+done
+[[ "${_skip_binaries}" == "no" ]] && check_binaries
+unset _skip_binaries _arg
 
 [[ $# -eq 0 ]] && { echo -e "You're using the g4sp4rz1nh0 without parameters.\n" ; usage ; } || menu "$@"
 
@@ -103,6 +112,11 @@ fi
 
 if [[ "${status_loop_check}" == "yes" ]]; then
     run_status_loop
+    exit 0
+fi
+
+if [[ "${validate_proxies_check}" == "yes" ]]; then
+    run_external_proxy_validation || exit $?
     exit 0
 fi
 

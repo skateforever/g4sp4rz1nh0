@@ -16,3 +16,4 @@
 #   privoxy.conf.example            per-instance Privoxy config (privoxy/privoxy_<N>.cfg)
 #   dnsdist.conf.example            dnsdist DNS load balancer (dnsdist.conf)
 #   proxychains.conf.example        proxychains-ng config (runtime copy + host ~/.proxychains/proxychains.conf)
+#   proxies.txt.example             external proxy candidates (cp manually to support/proxies/proxies.txt)

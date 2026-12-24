@@ -12,21 +12,17 @@
 #############################################################
 
 banner(){
-echo -e "\t                                                       "
-echo -e "\t                      .-.                              "
-echo -e "\t         heehee      /aa \_                            "
-echo -e "\t                   __\-  / )                 .-.       "
-echo -e "\t         .-.      (__/    /        haha    _/oo \      "
-echo -e "\t       _/ ..\       /     \               ( \U  /__    "
-echo -e "\t      ( \  u/__    /       \__             \/   ___)   "
-echo -e "\t       \    \__)   \_.-._._   )  .-.       /     \     "
-echo -e "\t       /     \             \`-\`  / ee\_    /       \_ "
-echo -e "\t    __/       \               __\  o/ )   \_.-.__   )  "
-echo -e "\t   (   _._.-._/     hoho     (___   \/           '-'   "
-echo -e "\t    '-'                        /     \                 "
-echo -e "\t    BOOOOOOO                 _/       \    teehee      "
-echo -e "\t                            (_____.-._/                "
-echo -e "\t                                                       "
+cat <<'EOF'
+                       __ __                __ __               ___        __     ____
+               ____ _ / // /  _____ ____   / // /  _____ ____  <  /____   / /_   / __ \
+              / __ `// // /_ / ___// __ \ / // /_ / ___//_  /  / // __ \ / __ \ / / / /
+             / /_/ //__  __/(__  )/ /_/ //__  __// /     / /_ / // / / // / / // /_/ /
+             \__, /   /_/  /____// .___/   /_/  /_/     /___//_//_/ /_//_/ /_/ \____/
+            /____/              /_/
+
+                                                                          by skate4ever
+
+EOF
 }
 
 # Always reset the variables to run the g4sp4rz1nh0
@@ -38,6 +34,9 @@ reset_vars(){
     unset shutdown_check hold_check args_count status_check status_loop_check
     unset remote_master_check
     unset load_balancing_algorithm haproxy_http_reuse
+    unset proxy_mode proxy_mode_check proxy_list_check validate_proxies_check
+    unset external_proxy_validated_count external_proxy_active_count external_proxy_socks_direct_count
+    unset haproxy_enable_socks_frontend haproxy_enable_http_frontend tor_enabled external_enabled
     unset my_country_list
     unset rand_pass tor_pass
     unset tor_current_instance tor_current_socks_port tor_current_control_port tor_current_dns_port
@@ -167,6 +166,10 @@ prepare_runtime_secrets(){
         chmod 600 "${g4sp4rz1nh0_control_password_file}"
     fi
     rand_pass="$(cat "${g4sp4rz1nh0_control_password_file}")"
+    if [[ "${proxy_mode}" == "external" ]]; then
+        tor_pass=""
+        return 0
+    fi
     tor_pass="$("${tor_path}" --hash-password "${rand_pass}" 2>/dev/null | grep '^16:')"
     if [[ -z "${tor_pass}" ]]; then
         message_error "Could not generate the TOR hashed control password (${tor_path} --hash-password failed)."
@@ -198,9 +201,9 @@ EOF
         target_dir="$(dirname "${proxychains_file}")"
         if mkdir -p "${target_dir}" 2>/dev/null && cp "${runtime_file}" "${proxychains_file}" 2>/dev/null; then
             chmod 600 "${proxychains_file}" 2>/dev/null
-            message_info "Proxychains config written: ${proxychains_file}"
+            message_info "Proxychains config: ${proxychains_file}"
         else
-            message_info "Proxychains config kept at ${runtime_file} (${proxychains_file} is not writable)."
+            message_info "Proxychains config: ${runtime_file} (home copy not writable)"
         fi
     fi
 }
@@ -221,12 +224,16 @@ configure_shell_proxy(){
     {
         echo "# Proxies TOR"
         echo "export no_proxy=${tor_do_not_proxy}"
-        echo "export all_proxy=socks5h://127.0.0.1:${haproxy_master_socks_port}"
+        if [[ "${haproxy_enable_socks_frontend:-yes}" == "yes" ]]; then
+            echo "export all_proxy=socks5h://127.0.0.1:${haproxy_master_socks_port}"
+        else
+            echo "unset all_proxy"
+        fi
         echo "export http_proxy=http://127.0.0.1:${haproxy_master_proxy_port}"
         echo "export https_proxy=http://127.0.0.1:${haproxy_master_proxy_port}"
         echo "export ftp_proxy=http://127.0.0.1:${haproxy_master_proxy_port}"
         echo "export rsync_proxy=http://127.0.0.1:${haproxy_master_proxy_port}"
     } >> "${tmp_bashrc}"
     mv -f "${tmp_bashrc}" "${bashrc_file}"
-    message_info "Shell proxy environment exported in ${bashrc_file} (open a new shell or source it)."
+    message_info "Shell proxy env: ${bashrc_file} (source it or open a new shell)"
 }

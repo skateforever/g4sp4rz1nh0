@@ -15,10 +15,11 @@
 # CLI option registry — single source of truth for g4sp4rz1nh0's options.
 # Flat indexed arrays only (host may be bash 3.2: no associative arrays).
 g4sp4rz1nh0_options=()
-g4sp4rz1nh0_options+=(-c --countries -i --instances -k --kill -l --local -p --paranoid -r --remote -re --relay-enforcing)
+g4sp4rz1nh0_options+=(-c --countries -h --help -i --instances -k --kill -l --local -p --paranoid -r --remote -re --relay-enforcing)
 g4sp4rz1nh0_options+=(-sd --shutdown)
-g4sp4rz1nh0_options+=(--hold --remote-master --country-rotation --renew-circuits --status --status-loop)
+g4sp4rz1nh0_options+=(-pm --proxy-mode -pl --proxy-list --validate-proxies --hold --remote-master --country-rotation --renew-circuits --status --status-loop)
 g4sp4rz1nh0_relay_enforcing_modes=(entry exit speed none)
+g4sp4rz1nh0_proxy_modes=(tor external both)
 g4sp4rz1nh0_infra_types=(local remote)
 
 g4sp4rz1nh0_option_in(){
@@ -32,7 +33,7 @@ g4sp4rz1nh0_option_in(){
 
 g4sp4rz1nh0_option_takes_value(){
     case "$1" in
-        -c|--countries|-i|--instances|-re|--relay-enforcing)
+        -c|--countries|-i|--instances|-re|--relay-enforcing|-pm|--proxy-mode|-pl|--proxy-list)
             return 0 ;;
     esac
     return 1
@@ -69,6 +70,10 @@ menu(){
             usage
         fi
         case $1 in
+            -h|--help)
+                g4sp4rz1nh0_usage_body
+                exit 0
+                ;;
             -c|--countries)
                 check_argument "$1" "$2"
                 if [[ "$2" =~ ^[0-9]+$ ]] && [[ "$2" -gt 0 ]]; then
@@ -164,6 +169,27 @@ menu(){
                 ;;
             --status-loop)
                 status_loop_check="yes"
+                shift
+                ;;
+            -pm|--proxy-mode)
+                check_argument "$1" "$2"
+                if g4sp4rz1nh0_option_in "$2" "${g4sp4rz1nh0_proxy_modes[@]}"; then
+                    proxy_mode="$2"
+                    proxy_mode_check="yes"
+                    shift 2
+                else
+                    echo -e "You need to specify a valid proxy mode (${yellow}tor${reset}, ${yellow}external${reset} or ${yellow}both${reset}) to \"-pm|--proxy-mode\" option!\n"
+                    usage
+                fi
+                ;;
+            -pl|--proxy-list)
+                check_argument "$1" "$2"
+                external_proxies_file="$2"
+                proxy_list_check="yes"
+                shift 2
+                ;;
+            --validate-proxies)
+                validate_proxies_check="yes"
                 shift
                 ;;
             *)
