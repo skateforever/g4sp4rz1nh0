@@ -2,11 +2,11 @@
 # Rendered by sources/torrc.sh (torrc_config_body + tor_relay_lines from
 # functions/tor.sh) as /tmp/g4sp4rz1nh0/tor/tor<N>/tor_<N>.cfg
 # Example: -i 1 -c 2 -re exit -> instance 1 listening on socks 5000 / control
-# 6000 / dns 5300. Values shown are samples from conf.d/g4sp4rz1nh0_tor*.conf.
+# 6000 / dns 5300. Values shown are samples from conf.d/g4sp4rz1nh0_tor.conf.
 
 # Relay selection: generated per relay_enforcing_mode (-re entry|exit|speed|none)
 # from entry_countries / exit_countries / accepted_countries / blacklist_countries
-# in conf.d/g4sp4rz1nh0_tor*.conf. This example is -re exit with current country {UA}:
+# in conf.d/g4sp4rz1nh0_tor.conf. This example is -re exit with current country {UA}:
 EntryNodes {US},{DE},{LU},{NL},{AT},{SE},{RO},{CH},{FR},{PL},{NO},{GB},{MD},{DK},{FI},{IS},{CA},{HR},{LV},{BG}
 ExitNodes {UA}
 ExcludeNodes {IM},{PH},{MU},{KH},{SA},{AE},{MN},{AZ},{GH},{VN},{EC},{KE},{AR},{MT},{KG},{EG},{VE},{GE},{ID},{KR},{NG},{MK},{PK},{TW},{TH},{RS},{KZ},{EU},{SI},{LY},{CL},{TR},{IN},{SK},{BA},{BR},{MC},{AL},{RU},{MY},{ZA},{KN},{JP},{IT},{IE},{CR},{HK},{EE},{NZ},{IL},{GR},{DZ},{AM},{BD},{BY},{MO},{CO},{CI},{CY},{SV},{ET},{GA},{GT},{HN},{IR},{KW},{LB},{MQ},{MR},{MX},{MA},{MZ},{QA},{SN},{TN},{UY},{YE},{DO},{LR},{PY}

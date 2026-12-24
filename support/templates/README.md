@@ -12,22 +12,20 @@
 #   ... one per g4sp4rz1nh0_*.conf file ...
 # support/ is excluded from the Docker image via .dockerignore.
 #
-# Files:
-#   g4sp4rz1nh0_core.conf.example            colours/dates/user/defaults + runtime paths
+# Input config templates (copy manually to conf.d/):
+#   g4sp4rz1nh0_core.conf.example            colours/dates/user/defaults + runtime/client paths
 #   g4sp4rz1nh0_docker.conf.example          docker wrapper settings
-#   g4sp4rz1nh0_remote.conf.example          remote fleet settings
-#   g4sp4rz1nh0_provision.conf.example       terraform + ansible provisioning settings
-#   g4sp4rz1nh0_countries.conf.example       TOR country lists + rotation timing
+#   g4sp4rz1nh0_remote.conf.example          remote fleet + provision settings
 #   g4sp4rz1nh0_haproxy.conf.example         master HTTP/SOCKS/stats ports + health checks
 #   g4sp4rz1nh0_privoxy.conf.example         Privoxy instance settings
 #   g4sp4rz1nh0_dns.conf.example             dnsdist DNS LB ports/policy
-#   g4sp4rz1nh0_client.conf.example          proxychains client helper path
-#   g4sp4rz1nh0_tor.conf.example             TOR base ports/bootstrap/leak protection
+#   g4sp4rz1nh0_tor.conf.example             TOR countries/base/bootstrap/tuning settings
 #   g4sp4rz1nh0_external_proxies.conf.example  external proxy pool + validation
-#   g4sp4rz1nh0_tor_tuning.conf.example      torrc tuning directives (OPSEC + SPEED)
-#   torrc.example                   per-instance TOR config (tor/tor<N>/tor_<N>.cfg)
-#   haproxy.cfg.example             master HAProxy config (haproxy/g4sp4rz1nh0_tor_master_proxy.cfg)
-#   privoxy.conf.example            per-instance Privoxy config (privoxy/privoxy_<N>.cfg)
-#   dnsdist.conf.example            dnsdist DNS load balancer (dnsdist.conf)
-#   proxychains.conf.example        proxychains-ng config (runtime copy + host ~/.proxychains/proxychains.conf)
+#
+# Other example files (documentation / runtime data):
+#   torrc.example                   per-instance TOR config (generated)
+#   haproxy.cfg.example             master HAProxy config (generated)
+#   privoxy.conf.example            per-instance Privoxy config (generated)
+#   dnsdist.conf.example            dnsdist DNS load balancer (generated)
+#   proxychains.conf.example        proxychains-ng config (generated)
 #   proxies.txt.example             external proxy candidates (cp manually to support/proxies/proxies.txt)

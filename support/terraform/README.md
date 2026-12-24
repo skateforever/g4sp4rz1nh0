@@ -1,7 +1,7 @@
 # Terraform — Hetzner Cloud VPS fleet for g4sp4rz1nh0 remote nodes
 
 Run via the wrapper (settings come from the `provision` section of
-`conf.d/g4sp4rz1nh0_provision.conf`):
+`conf.d/g4sp4rz1nh0_remote.conf`):
 
 ```
 export HCLOUD_TOKEN=...                 # Hetzner Cloud API token (never commit)

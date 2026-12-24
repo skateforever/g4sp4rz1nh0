@@ -14,7 +14,7 @@
 # first). Relies on the runtime globals prepared by functions/tor.sh:
 # tor_current_instance, tor_current_socks_port, tor_current_control_port,
 # tor_pass, torrc_strict_nodes, and the parameters from
-# conf.d/g4sp4rz1nh0_tor_tuning.conf.
+# conf.d/g4sp4rz1nh0_tor.conf.
 torrc_config_body(){
 cat <<EOF
 SocksPort ${tor_listen_addr}:${tor_current_socks_port}

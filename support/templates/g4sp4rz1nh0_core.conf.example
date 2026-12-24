@@ -1,4 +1,4 @@
-# g4sp4rz1nh0 — core configuration: colours, dates, user, defaults and runtime paths.
+# g4sp4rz1nh0 — core configuration: colours, dates, user, defaults, runtime paths and client helper paths.
 # Sourced first by g4sp4rz1nh0 and g4sp4rz1nh0-docker; keep the dependency order.
 
 # colours
@@ -43,3 +43,6 @@ tor_used_country_list="${tor_dir_temp_files}/used_country_list.txt"
 # can show the relay enforcing mode of the running stack.
 tor_relay_enforcing_mode_file="${tor_dir_temp_files}/.relay_enforcing_mode"
 g4sp4rz1nh0_proxy_mode_file="${g4sp4rz1nh0_dir_temp_files}/.proxy_mode"
+
+# client helpers (proxychains-ng config path)
+proxychains_file="${HOME}/.proxychains/proxychains.conf"

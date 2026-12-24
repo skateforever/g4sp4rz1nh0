@@ -1,4 +1,4 @@
-# Terraform variables — rendered from the conf.d/g4sp4rz1nh0_provision.conf provision
+# Terraform variables — rendered from the conf.d/g4sp4rz1nh0_remote.conf provision
 # section by `g4sp4rz1nh0-docker --provision <plan|apply|destroy|output>`
 # (TF_VAR_* environment variables). Defaults match the conf defaults so the
 # files also work standalone with `terraform apply`.

@@ -54,15 +54,11 @@ g4sp4rz1nh0_config_files=(
     g4sp4rz1nh0_core.conf
     g4sp4rz1nh0_docker.conf
     g4sp4rz1nh0_remote.conf
-    g4sp4rz1nh0_provision.conf
-    g4sp4rz1nh0_countries.conf
     g4sp4rz1nh0_haproxy.conf
     g4sp4rz1nh0_privoxy.conf
     g4sp4rz1nh0_dns.conf
-    g4sp4rz1nh0_client.conf
     g4sp4rz1nh0_tor.conf
     g4sp4rz1nh0_external_proxies.conf
-    g4sp4rz1nh0_tor_tuning.conf
 )
 
 # source_g4sp4rz1nh0_config <repo_path> — source every file in the ordered

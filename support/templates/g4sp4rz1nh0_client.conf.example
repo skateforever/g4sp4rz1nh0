@@ -1,7 +1,0 @@
-# g4sp4rz1nh0 — client helper files (proxychains-ng config path).
-
-# Client helper file generated from the master HTTP port (proxychains-ng).
-# The runtime copy under g4sp4rz1nh0_dir_temp_files is always written; this
-# path is also updated when HOME is writable (local runs; skipped in the
-# read-only container).
-proxychains_file="${HOME}/.proxychains/proxychains.conf"

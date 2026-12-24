@@ -22,18 +22,14 @@ support/ansible/               node prep: Docker + host VPN + optional nftables 
 support/templates/             .example reference configs (g4sp4rz1nh0_*.conf, torrc, haproxy.cfg, privoxy.conf, dnsdist.conf, proxychains.conf)
 support/user.js                browser hardening (arkenfox-based user.js from upstream splitter; copy to a Firefox profile)
 conf.d/
-  g4sp4rz1nh0_core.conf            colours/dates/user/defaults + runtime tree/paths
+  g4sp4rz1nh0_core.conf            colours/dates/user/defaults + runtime tree/client helper paths
   g4sp4rz1nh0_docker.conf          docker wrapper (image/container/platform/bind addr/limits)
-  g4sp4rz1nh0_remote.conf          remote fleet (nodes/tunnels/master)
-  g4sp4rz1nh0_provision.conf       support/terraform + support/ansible provisioning
-  g4sp4rz1nh0_countries.conf       TOR country lists + rotation timing
+  g4sp4rz1nh0_remote.conf          remote fleet (nodes/tunnels/master) + provisioning (terraform/ansible)
   g4sp4rz1nh0_haproxy.conf         master HTTP/SOCKS/stats ports + health checks
   g4sp4rz1nh0_privoxy.conf         Privoxy instances
   g4sp4rz1nh0_dns.conf             dnsdist DNS LB ports/policy
-  g4sp4rz1nh0_client.conf          proxychains client helper path
-  g4sp4rz1nh0_tor.conf             TOR base ports, bootstrap readiness, client leak protection
+  g4sp4rz1nh0_tor.conf             TOR countries + base ports/bootstrap/leak protection + torrc tuning
   g4sp4rz1nh0_external_proxies.conf  external proxy pool + validation
-  g4sp4rz1nh0_tor_tuning.conf      torrc tuning directives (OPSEC + SPEED)
                        # loaded in order from g4sp4rz1nh0_config_files in functions/utils.sh;
                        # missing files must be copied manually from support/templates/*.example
 functions/
@@ -310,7 +306,7 @@ export HCLOUD_TOKEN=...                          # Hetzner Cloud API token
 Configuration lives in `conf.d/g4sp4rz1nh0_remote.conf` (`remote_nodes` SSH
 targets, `remote_repo_dir`, `remote_ssh_key`, tunnel base ports, state dir,
 master container, `remote_load_balancing_algorithm`) and
-`conf.d/g4sp4rz1nh0_provision.conf` (`provision_*`: server name/count, hcloud
+`conf.d/g4sp4rz1nh0_remote.conf` (`provision_*`: server name/count, hcloud
 location/type/image/ssh key, allowed SSH CIDRs, ansible user/playbook).
 
 Each node is a Linux host with Docker installed and VPN configured ON THE HOST
@@ -335,7 +331,7 @@ container. Verify the exit IP/DNS before each engagement.
 
 # TOR opsec + speed defaults
 
-All values live in `conf.d/g4sp4rz1nh0_tor_tuning.conf` and are rendered per
+All values live in `conf.d/g4sp4rz1nh0_tor.conf` and are rendered per
 instance by `sources/torrc.sh`. The shipped defaults balance traffic-analysis resistance
 with responsive circuits; the container image ships TOR 0.4.9.x.
 

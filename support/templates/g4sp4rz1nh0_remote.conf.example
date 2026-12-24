@@ -1,4 +1,4 @@
-# g4sp4rz1nh0 — remote fleet settings (g4sp4rz1nh0-docker -r / --remote-master).
+# g4sp4rz1nh0 — remote fleet settings (g4sp4rz1nh0-docker -r / --remote-master) and VPS provisioning.
 
 # remote (-r|--remote, handled by g4sp4rz1nh0-docker -r in the same wrapper)
 # Fleet of pre-provisioned VPS nodes. Each node is a Linux host with its VPN
@@ -29,3 +29,15 @@ remote_load_balancing_algorithm="roundrobin"
 # (REMOTE_UPSTREAM_SOCKS / REMOTE_UPSTREAM_HTTP) — defaults empty.
 remote_upstream_socks=""
 remote_upstream_http=""
+
+# provision (support/terraform + support/ansible)
+provision_server_name="g4sp4rz1nh0"
+provision_server_count="2"
+provision_hcloud_location="fsn1"
+provision_hcloud_server_type="cx22"
+provision_hcloud_image="debian-12"
+provision_hcloud_ssh_key=""
+# Comma-separated CIDRs allowed to SSH into the VPS (restrict to your IP!).
+provision_allowed_ssh_cidrs="0.0.0.0/0"
+provision_ansible_remote_user="root"
+provision_ansible_playbook="playbook.yml"
