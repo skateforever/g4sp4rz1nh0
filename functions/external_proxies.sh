@@ -540,6 +540,7 @@ start_external_proxies(){
             exit 1
         fi
         add_haproxy_external_privoxy_server "${idx}" "${external_privoxy_current_port}"
+        # Privoxy's --pidfile is under the runtime tree (tracked by stop).
         "${privoxy_path}" --pidfile "${privoxy_dir_temp_files}/privoxy_ext_${idx}.pid" "${cfg_file}" >> "${g4sp4rz1nh0_startup_log}" 2>&1 &
         disown 2>/dev/null
         external_proxy_active_count=$((external_proxy_active_count + 1))

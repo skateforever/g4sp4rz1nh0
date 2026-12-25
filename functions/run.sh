@@ -77,27 +77,95 @@ run_status_loop(){
     local interval="${status_show_interval:-0}"
     [[ "${interval}" =~ ^[0-9]+$ && "${interval}" -gt 0 ]] || return 0
     while :; do
-        sleep "${interval}"
+        sleep "${interval}" &
+        wait $! 2>/dev/null
         show_runtime_status
     done
 }
 
-# stop_g4sp4rz1nh0 — kills only what THIS runtime tree launched: every
-# component runs with a config/pidfile path under g4sp4rz1nh0_dir_temp_files
-# (tor -f, privoxy --pidfile, haproxy -f/-p) and the two background helper
-# modes are re-invocations of this same entry script. The old version pgrepped
-# for the generic binary names (haproxy/tor/privoxy), killing any such process
-# on the machine.
-stop_g4sp4rz1nh0(){
-    local helper_pid
-    if [[ -n "${g4sp4rz1nh0_dir_temp_files}" ]]; then
-        pkill -9 -f "${g4sp4rz1nh0_dir_temp_files}" 2>/dev/null
-    fi
-    for helper_pid in $(pgrep -f "${g4sp4rz1nh0_path}/g4sp4rz1nh0 --country-rotation" 2>/dev/null) \
-                       $(pgrep -f "${g4sp4rz1nh0_path}/g4sp4rz1nh0 --renew-circuits" 2>/dev/null) \
-                       $(pgrep -f "${g4sp4rz1nh0_path}/g4sp4rz1nh0 --status-loop" 2>/dev/null); do
-        [[ -n "${helper_pid}" ]] && kill -9 "${helper_pid}" 2>/dev/null
+# register_runtime_pid <name> <pid> — tracks a PID under the runtime tree
+# (pids/<name>.pid) for components without their own pidfile flag (dnsdist and
+# the background helper modes). Component pidfiles (haproxy, privoxy, tor)
+# already live under the runtime tree and are collected directly.
+register_runtime_pid(){
+    local name="$1" pid="$2"
+    [[ -n "${pid}" && -n "${g4sp4rz1nh0_dir_temp_files}" ]] || return 0
+    mkdir -p "${g4sp4rz1nh0_dir_temp_files}/pids" 2>/dev/null
+    printf '%s\n' "${pid}" > "${g4sp4rz1nh0_dir_temp_files}/pids/${name}.pid" 2>/dev/null
+    return 0
+}
+
+# terminate_runtime_pids <pid>... — graceful stop: TERM everyone, wait a short
+# grace period and only KILL the PIDs still alive.
+terminate_runtime_pids(){
+    local pid alive tries=0
+    [[ $# -gt 0 ]] || return 0
+    for pid in "$@"; do
+        kill -TERM "${pid}" 2>/dev/null
     done
+    while [[ "${tries}" -lt 20 ]]; do
+        alive=0
+        for pid in "$@"; do
+            if kill -0 "${pid}" 2>/dev/null; then
+                alive=1
+                break
+            fi
+        done
+        [[ "${alive}" -eq 0 ]] && return 0
+        sleep 0.1
+        tries=$((tries + 1))
+    done
+    for pid in "$@"; do
+        if kill -0 "${pid}" 2>/dev/null; then
+            kill -KILL "${pid}" 2>/dev/null
+        fi
+    done
+    return 0
+}
+
+# collect_runtime_pids — prints the PIDs tracked by THIS runtime tree: the
+# tracked helper/dnsdist pid files plus the component pidfiles (haproxy,
+# privoxy, tor) written under g4sp4rz1nh0_dir_temp_files.
+collect_runtime_pids(){
+    local pid_file pid pids=() pid_files=()
+    [[ -n "${g4sp4rz1nh0_dir_temp_files}" ]] || return 0
+    for pid_file in "${g4sp4rz1nh0_dir_temp_files}"/pids/*.pid; do
+        [[ -f "${pid_file}" ]] && pid_files+=("${pid_file}")
+    done
+    if [[ -n "${haproxy_pidfile}" && -f "${haproxy_pidfile}" ]]; then
+        pid_files+=("${haproxy_pidfile}")
+    fi
+    if [[ -n "${privoxy_dir_temp_files}" ]]; then
+        for pid_file in "${privoxy_dir_temp_files}"/*.pid; do
+            [[ -f "${pid_file}" ]] && pid_files+=("${pid_file}")
+        done
+    fi
+    if [[ -n "${tor_dir_temp_files}" ]]; then
+        for pid_file in "${tor_dir_temp_files}"/tor*/tor*.pid; do
+            [[ -f "${pid_file}" ]] && pid_files+=("${pid_file}")
+        done
+    fi
+    if [[ "${#pid_files[@]}" -eq 0 ]]; then
+        return 0
+    fi
+    for pid_file in "${pid_files[@]}"; do
+        IFS= read -r pid < "${pid_file}" 2>/dev/null || continue
+        [[ "${pid}" =~ ^[0-9]+$ ]] || continue
+        pids+=("${pid}")
+    done
+    [[ "${#pids[@]}" -gt 0 ]] || return 0
+    printf '%s\n' "${pids[@]}" | sort -u | tr '\n' ' '
+}
+
+# stop_g4sp4rz1nh0 — stops only what THIS runtime tree launched, using the
+# PIDs recorded under g4sp4rz1nh0_dir_temp_files (no pkill/pgrep on the
+# process table): TERM, short wait, KILL survivors, then wipe the runtime tree.
+stop_g4sp4rz1nh0(){
+    local runtime_pids
+    runtime_pids="$(collect_runtime_pids)"
+    if [[ -n "${runtime_pids}" ]]; then
+        terminate_runtime_pids ${runtime_pids}
+    fi
     rm -rf "${g4sp4rz1nh0_dir_temp_files}" > /dev/null 2>&1
     return 0
 }
@@ -105,6 +173,7 @@ stop_g4sp4rz1nh0(){
 start_country_rotation_watchdog(){
     message_info "Starting the COUNTRY ROTATION watchdog (-p|--paranoid)."
     /bin/bash "${g4sp4rz1nh0_path}/g4sp4rz1nh0" --country-rotation -re "${relay_enforcing_mode}" &
+    register_runtime_pid "country_rotation" "$!"
     disown 2>/dev/null
 }
 
@@ -288,6 +357,7 @@ run_g4sp4rz1nh0(){
         # After booting the TOR instances, start the background mode that forces
         # a new circuit for all running instances (NEWNYM via the expect scripts).
         /bin/bash "${g4sp4rz1nh0_path}/g4sp4rz1nh0" --renew-circuits >> "${g4sp4rz1nh0_startup_log}" 2>&1 &
+        register_runtime_pid "renew_circuits" "$!"
         disown 2>/dev/null
     else
         tor_total_instances=0
@@ -327,6 +397,7 @@ run_g4sp4rz1nh0(){
     # Periodic runtime status in the background (docker logs / console).
     if [[ "${status_show_interval}" =~ ^[0-9]+$ ]] && [[ "${status_show_interval}" -gt 0 ]]; then
         /bin/bash "${g4sp4rz1nh0_path}/g4sp4rz1nh0" --status-loop &
+        register_runtime_pid "status_loop" "$!"
         disown 2>/dev/null
     fi
 

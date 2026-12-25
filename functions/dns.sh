@@ -38,6 +38,7 @@ start_dnsdist(){
         exit 1
     fi
     "${dns_lb_path}" --disable-syslog --supervised -C "${dns_lb_cfg}" --local="${dns_lb_listen_addr}:${dns_lb_port}" >> "${g4sp4rz1nh0_startup_log}" 2>&1 &
+    register_runtime_pid "dnsdist" "$!"
     disown 2>/dev/null
     sleep 1
 }

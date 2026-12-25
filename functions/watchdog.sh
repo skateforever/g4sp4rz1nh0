@@ -193,7 +193,7 @@ restart_tor_instance_with_country(){
     # country (when enabled), then rebuild the instance directory and restore
     # the cache for the destination country if one exists.
     old_country="$(awk -F',' -v i="${instance}" '$2 == i {print $3}' "${tor_instances_running_list}" 2>/dev/null)"
-    kill -9 "${pid}" 2>/dev/null
+    terminate_runtime_pids "${pid}"
     save_tor_country_datadir_cache "${old_country}" "${instance_dir}"
     rm -rf "${instance_dir}"
     mkdir -p "${instance_dir}" || return 1

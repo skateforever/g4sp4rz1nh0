@@ -66,6 +66,8 @@ start_haproxy(){
         echo "Please check what happened!"
         exit 1
     fi
+    # HAProxy writes its PID to haproxy_pidfile (-p), inside the runtime tree;
+    # stop_g4sp4rz1nh0 uses that pidfile to TERM/KILL it.
     "${haproxy_path}" -f "${haproxy_master_proxy_cfg}" -p "${haproxy_pidfile}" >> "${g4sp4rz1nh0_startup_log}" 2>&1 &
     disown 2>/dev/null
     sleep 1

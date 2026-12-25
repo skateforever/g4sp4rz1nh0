@@ -47,7 +47,8 @@ create_privoxy_instance_config(){
     # HAProxy backend server line for this privoxy instance
     add_haproxy_privoxy_server "${privoxy_current_instance}" "${privoxy_current_port}"
 
-    # Execute the Privoxy Instance
+    # Execute the Privoxy Instance (its --pidfile stays under the runtime tree
+    # and is collected by stop_g4sp4rz1nh0 for the TERM/KILL stop).
     "${privoxy_path}" --pidfile "${privoxy_dir_temp_files}/privoxy_${privoxy_current_instance}.pid" "${cfg_file}" >> "${g4sp4rz1nh0_startup_log}" 2>&1 &
     disown 2>/dev/null
 }

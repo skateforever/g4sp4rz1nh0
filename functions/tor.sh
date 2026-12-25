@@ -229,7 +229,9 @@ start_tor_instances(){
         # HAProxy backend server line for this instance
         add_haproxy_tor_server "${tor_current_instance}" "${tor_current_socks_port}"
 
-        # Firing up: execute the tor instance and put it in the background
+        # Firing up: execute the tor instance and put it in the background.
+        # tor writes PidFile under the runtime tree (torrc), which is what
+        # stop_g4sp4rz1nh0 reads to TERM/KILL the instance.
         "${tor_path}" -f "${cfg_path}" > /dev/null 2>&1 &
         disown 2>/dev/null
         sleep 2
@@ -246,16 +248,21 @@ run_circuit_renewal_loop(){
     if [[ -s "${tor_instances_running_list}" ]]; then
         total_instances="$(wc -l < "${tor_instances_running_list}" | awk '{print $1}')"
     fi
-    sleep "${total_instances}"
+    sleep "${total_instances}" &
+    wait $! 2>/dev/null
     local expect_file expect_files
     while :; do
         expect_files="$(find "${tor_dir_temp_files}" -name 'tor_expect.exp' 2>/dev/null | random_shuffle)"
         for expect_file in ${expect_files}; do
             expect "${expect_file}" > /dev/null 2>&1
-            sleep 10
+            sleep 10 &
+            wait $! 2>/dev/null
         done
         # No expect scripts (yet): wait a beat instead of busy-looping.
-        [[ -z "${expect_files}" ]] && sleep 10
+        if [[ -z "${expect_files}" ]]; then
+            sleep 10 &
+            wait $! 2>/dev/null
+        fi
     done
 }
 
