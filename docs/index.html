@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>g4sp4rz1nh0 — documentação / documentation</title>
+<meta name="description" content="Índice da documentação do g4sp4rz1nh0, em PT-BR e EN-US. / Index of g4sp4rz1nh0 documentation, in PT-BR and EN-US.">
+<link rel="stylesheet" href="assets/style.css">
+<style>
+/* CSS-only language toggle — no JavaScript. */
+.lang-radio{position:absolute; opacity:0; width:0; height:0; pointer-events:none;}
+.lang-toggle{display:flex; gap:8px; margin:0 0 1.6rem;}
+.lang-toggle label{cursor:pointer; padding:5px 14px; border:1px solid var(--border); border-radius:999px; font-size:0.9rem; color:var(--muted);}
+.lang-content{display:none;}
+#lang-pt:checked ~ .lang-pt{display:block;}
+#lang-en:checked ~ .lang-en{display:block;}
+#lang-pt:checked ~ .lang-toggle label[for="lang-pt"],
+#lang-en:checked ~ .lang-toggle label[for="lang-en"]{
+  color:var(--fg); border-color:var(--link); background:var(--table-header-bg);
+}
+</style>
+</head>
+<body>
+<div class="page">
+
+<input class="lang-radio" type="radio" name="lang" id="lang-pt" checked>
+<input class="lang-radio" type="radio" name="lang" id="lang-en">
+
+<h1>g4sp4rz1nh0 — documentação / documentation</h1>
+
+<div class="lang-toggle">
+  <label for="lang-pt">PT-BR</label>
+  <label for="lang-en">EN-US</label>
+</div>
+
+<section class="lang-content lang-pt" lang="pt-BR">
+  <p>Ponto de entrada para a documentação em <code>docs/</code>. A ordem abaixo é a ordem
+  de leitura sugerida — do uso do dia a dia até o que só interessa a quem vai estender o projeto.
+  Cada página HTML tem o fonte Markdown ao lado, com o mesmo nome-base <code>.md</code>.</p>
+
+  <ul class="doc-list">
+    <li>
+      <a href="g4sp4rz1nh0_how_works_pt-br.html">Manual de utilização do g4sp4rz1nh0</a>
+      <p>Árvore do repositório, fluxo de execução completo, configuração dividida em 7 arquivos,
+      modos de proxy, portas/endpoints, ciclo de vida, frota remota e opsec. Leitura principal
+      para quem vai <strong>usar</strong> o tool.</p>
+    </li>
+    <li>
+      <a href="CONTRIBUTING-pt-br.html">Guia de colaboração</a>
+      <p>Contrato dos pontos de extensão como checklist de revisão, regras de bash 3.2,
+      paridade conf/template, critério de “pronto” e handoff entre sessões. Leitura recomendada
+      antes de abrir um PR ou mexer em componentes.</p>
+    </li>
+    <li>
+      <a href="sequence-diagram-pt-br.html">Arquitetura &amp; diagramas de sequência</a>
+      <p>Documento-fonte (Markdown, com diagramas Mermaid): fronteira host/container, sequência
+      completa de start TOR-only e external/both, caminho da requisição, rotação/health checks,
+      shutdown por PIDs, frota remota e guia de integração de novas features.</p>
+      <span class="status">Pré-requisito: Manual de utilização, acima</span>
+    </li>
+    <li>
+      <a href="external-proxies-opsec-pt-br.html">Proxies externos, validação e opsec</a>
+      <p>De onde vêm os candidatos (arquivo local + sites remotos), formatos de fonte,
+      validação real com curl, cache/TTL, caminhos dos arquivos validados e os riscos de opsec
+      de usar proxies públicos.</p>
+    </li>
+    <li>
+      <a href="tor-opsec-tuning-pt-br.html">TOR, relay modes, tuning e bridges</a>
+      <p>Modos <code>entry/exit/speed/none</code>, rotação <code>-p</code>, tuning default de
+      opsec+speed, DNS LB, bridges opcionais (obfs4/meek_lite/snowflake/webtunnel) e limites.</p>
+    </li>
+    <li>
+      <a href="TODO.html">Backlog / pontos de atenção</a>
+      <p>Não é leitura necessária para uso normal. Lista pendências de validação real
+      (HAProxy both, tor --verify-config com bridges, VPS reais, CI no GitHub), limites
+      conhecidos e melhorias que só valem com gatilho concreto.</p>
+    </li>
+  </ul>
+</section>
+
+<section class="lang-content lang-en" lang="en-US">
+  <p>Entry point into the docs under <code>docs/</code>. The order below is the
+  suggested reading order — from day-to-day usage to what only matters if you
+  are extending the project. Each HTML page has its Markdown source next to it
+  with the same base name and a <code>.md</code> extension.</p>
+
+  <ul class="doc-list">
+    <li>
+      <a href="g4sp4rz1nh0_how_works_en-us.html">g4sp4rz1nh0 usage manual</a>
+      <p>Repo tree, full execution flow, configuration split into 7 files, proxy modes,
+      ports/endpoints, lifecycle, remote fleet, and opsec. Main read for anyone who
+      just wants to <strong>use</strong> the tool.</p>
+    </li>
+    <li>
+      <a href="CONTRIBUTING-en-us.html">Collaboration guide</a>
+      <p>Extension-point contract as a review checklist, bash 3.2 rules, conf/template
+      parity, done criteria, and session handoff practices. Recommended before opening
+      a PR or touching components.</p>
+    </li>
+    <li>
+      <a href="sequence-diagram-en-us.html">Architecture &amp; sequence diagrams</a>
+      <p>Source document (Markdown, with Mermaid diagrams): host/container boundary,
+      full TOR-only and external/both sequences, request path, rotation/health checks,
+      tracked-PID shutdown, remote fleet, and the guide for integrating new features.</p>
+      <span class="status">Prerequisite: the usage manual, above</span>
+    </li>
+    <li>
+      <a href="external-proxies-opsec-en-us.html">External proxies, validation and opsec</a>
+      <p>Where candidates come from (local file + remote sites), source formats, real
+      curl validation, cache/TTL, validated file paths, and the opsec risks of public
+      proxies.</p>
+    </li>
+    <li>
+      <a href="tor-opsec-tuning-en-us.html">TOR, relay modes, tuning and bridges</a>
+      <p><code>entry/exit/speed/none</code> modes, <code>-p</code> rotation, default
+      opsec+speed tuning, DNS LB, optional bridges (obfs4/meek_lite/snowflake/webtunnel),
+      and limits.</p>
+    </li>
+    <li>
+      <a href="TODO.html">Backlog / points of attention</a>
+      <p>Not required reading for normal use. Lists real-world validation pending items
+      (HAProxy both, tor --verify-config with bridges, real VPS, CI on GitHub), known
+      limits, and improvements that need a concrete trigger.</p>
+    </li>
+  </ul>
+</section>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TOR, relay modes, tuning e bridges — g4sp4rz1nh0</title>
+<meta name="description" content="TOR no g4sp4rz1nh0: relay modes entry/exit/speed/none, rotação -p, tuning opsec+speed, DNS LB, bridges opcionais e limites.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<div class="page">
+
+<h1>TOR, relay modes, tuning e bridges — g4sp4rz1nh0</h1>
+
+<p class="lang-switch"><a href="tor-opsec-tuning-en-us.html">Read this in English</a></p>
+
+<nav class="crosslinks" aria-label="Links cruzados entre documentos">
+<a href="index.html">Índice</a>
+<a href="g4sp4rz1nh0_how_works_pt-br.html">Manual de uso</a>
+<a href="sequence-diagram-pt-br.html">Diagramas de sequência</a>
+<a href="CONTRIBUTING-pt-br.html">Guia de colaboração</a>
+<a href="external-proxies-opsec-pt-br.html">Proxies externos</a>
+<a href="TODO.html">Backlog</a>
+</nav>
+
+<p>Documento de apoio sobre como o g4sp4rz1nh0 usa o TOR, o que cada modo de relay faz, o que o tuning default prioriza (opsec + velocidade), como funcionam bridges opcionais e quais limites você precisa aceitar.</p>
+
+<blockquote class="warn">
+<p><strong>Aviso:</strong> TOR não é magia; o não-TOR (proxies externos, vazamentos de DNS, tráfego fora do proxy) quebra o anonimato. Use só em alvos autorizados e verifique o IP/DNS de saída antes de cada engajamento.</p>
+</blockquote>
+
+<h2>1. Modos de relay (<code>-re|--relay-enforcing</code>)</h2>
+
+<table>
+<thead>
+<tr><th>Modo</th><th>EntryNodes</th><th>ExitNodes</th><th>Observação</th></tr>
+</thead>
+<tbody>
+<tr><td><code>entry</code></td><td>país escolhido</td><td>outro país do pool de <code>exit_countries</code> (round-robin)</td><td>país definido como entrada; saída variada</td></tr>
+<tr><td><code>exit</code></td><td>outro país do pool de <code>entry_countries</code> (round-robin)</td><td>país escolhido</td><td>padrão comum para forçar saída por país</td></tr>
+<tr><td><code>speed</code></td><td>mesmo país</td><td>mesmo país</td><td>mais rápido, menos anonimato; <code>StrictNodes 0</code>; HAProxy leastconn/http-reuse safe</td></tr>
+<tr><td><code>none</code></td><td>pool de <code>accepted_countries</code></td><td>pool de <code>accepted_countries</code></td><td>nenhum país forçado; blacklist sempre excluída</td></tr>
+</tbody>
+</table>
+
+<p>As listas <code>entry_countries</code>, <code>exit_countries</code>, <code>accepted_countries</code>, <code>blacklist_countries</code> ficam em <code>conf.d/g4sp4rz1nh0_tor.conf</code> e usam formato <code>{CC}</code>. <code>my_country_list="RANDOM"</code> sorteia países do pool do modo; pode ser uma lista explícita <code>{US},{DE}</code>.</p>
+
+<p><code>-p|--paranoid</code> ativa rotação de país: cada instância recebe lifetime aleatório entre <code>keep_same_country_for_at_least</code> (default 170) e <code>change_country_interval</code> (default 200), uma instância por vez; só ativa com <code>my_country_list="RANDOM"</code>, mais de 5 países em uso e modo diferente de <code>none</code>. O watchdog usa cache de DataDirectory por país (<code>tor_country_datadir_cache="yes"</code>) e encerra a instância anterior com TERM→KILL antes de subir a nova.</p>
+
+<h2>2. Tuning default (opsec + speed)</h2>
+
+<p>Os valores renderizados por <code>sources/torrc.sh</code> ficam em <code>g4sp4rz1nh0_tor.conf</code> e priorizam circuitos responsivos sem abrir mão de padding/leak protection:</p>
+
+<table>
+<thead>
+<tr><th>Grupo</th><th>Diretivas principais</th><th>Por quê</th></tr>
+</thead>
+<tbody>
+<tr><td>Ciclo de circuito</td><td><code>NewCircuitPeriod 30</code>, <code>MaxCircuitDirtiness 60</code> com jitter <code>30..60</code>, <code>CircuitsAvailableTimeout 120</code></td><td>renova circuitos com frequência (~1 min) e mantém um circuito pré-construído pronto</td></tr>
+<tr><td>Timeouts adaptativos</td><td><code>CircuitBuildTimeout 60</code>, <code>LearnCircuitBuildTimeout 1</code>, <code>CircuitStreamTimeout 20</code>, <code>SocksTimeout</code> derivado</td><td>falha rápido em circuitos lentos; <code>SocksTimeout = circuit_stream_timeout + minimum_timeout</code> (default 35s)</td></tr>
+<tr><td>Padding</td><td><code>ConnectionPadding auto</code>, <code>ReducedConnectionPadding 0</code></td><td>padding completo negociado com o guard (mais resistência a análise de tráfego)</td></tr>
+<tr><td>Guardas/países</td><td><code>UseEntryGuards 1</code>, <code>NumEntryGuards 0</code>, <code>GeoIPExcludeUnknown 1</code>, <code>StrictNodes</code> 1 (0 em speed)</td><td>guardas decididos pelo consenso; exclusão de países unknown/blacklist</td></tr>
+<tr><td>DNS/leak</td><td><code>SafeSocks 1</code>, <code>TestSocks 1</code>, <code>AllowNonRFC953Hostnames 0</code>, <code>ClientRejectInternalAddresses 1</code></td><td>evita DNS/interno vazando fora do TOR</td></tr>
+<tr><td>Concorrência</td><td><code>MaxClientCircuitsPending 1024</code>, <code>ConfluxClientUX latency</code></td><td>mais streams simultâneos e UX de latência (Tor &gt;= 0.4.8)</td></tr>
+<tr><td>IPv4</td><td><code>ClientUseIPv4 1</code>, <code>ClientUseIPv6 0</code></td><td>simplifica e evita surpresas de conectividade</td></tr>
+</tbody>
+</table>
+
+<p><code>RejectPlaintextPorts</code> fica vazio de propósito: alvos de pentest blackbox costumam ouvir em portas em texto claro (80 etc.); <code>WarnPlaintextPorts</code> continua avisando em log. <code>tor_https_proxy</code>/<code>tor_https_proxy_auth</code> permitem encadear o tráfego OR por outro proxy/VPS (SPLITTER NETWORK em camadas). O tuning é uma escolha de trade-off: <code>MaxCircuitDirtiness</code> baixo = mais rotação e mais builds; <code>ConnectionPadding 0</code> = mais throughput, menos resistência a análise.</p>
+
+<h2>3. DNS LB e portas</h2>
+
+<p>O dnsdist (<code>dns_lb_enabled="yes"</code>) escuta em <code>dns_lb_listen_addr:dns_lb_port</code> (default interno <code>127.0.0.1:5353</code>; no Docker o wrapper publica <code>dns_lb_host_port=15353</code> -&gt; <code>5353</code> UDP/TCP) e balanceia queries sobre o DNSPort de cada instância TOR (<code>start_dns_port=5299</code>, primeira instância normalmente 5300). Ele usa health check TOR-DNS com <code>checkName</code> derivado de <code>haproxy_health_check_host</code>. Use <code>dig @127.0.0.1 -p 15353 example.com</code> no host ou <code>-p 5353</code> dentro do runtime. <code>start_dnsdist</code> usa <code>--supervised</code> para o daemon não morrer com EOF do console.</p>
+
+<p>Portas do HAProxy: <code>haproxy_master_socks_port</code> (63535), <code>haproxy_master_proxy_port</code> (63536), <code>haproxy_master_proxy_stat_port</code> (63537), URI <code>haproxy_master_proxy_stat_uri</code>. Todas configuráveis e validadas sem colisão entre si e com DNS LB.</p>
+
+<h2>4. Bridges (redes restritivas)</h2>
+
+<p>Desligado por padrão (<code>tor_use_bridges="no"</code>). Para ativar:</p>
+
+<pre><code>tor_use_bridges="yes"
+tor_bridges=(
+    "obfs4 192.0.2.10:443 ABCD... cert=... iat-mode=0"
+    "meek_lite 192.0.2.20:443 ABCD... url=https://meek-reflector.example/"
+)</code></pre>
+
+<p>Regras: não incluir a palavra <code>Bridge</code> (o render adiciona); cada item é uma linha única; tipo suportado pela validação (<code>obfs4</code>, <code>meek_lite</code>, <code>snowflake</code>, <code>webtunnel</code>); formato básico <code>&lt;tipo&gt; &lt;host:port&gt;</code> (parâmetros extras do bridge são aceitos); sem duplicatas; <code>tor_use_bridges="yes"</code> exige pelo menos uma entrada. O <code>sources/torrc.sh</code> emite <code>UseBridges 1</code> + uma linha <code>Bridge</code> por entrada; com <code>no</code> o torrc fica byte-idêntico ao anterior. A validação ocorre em <code>validate_tor_bridges</code> (chamada por <code>check_execution.sh</code>, pulada em <code>-pm external</code>).</p>
+
+<h2>5. Limites e opsec</h2>
+
+<ul>
+<li>O VPN e o firewall/kill switch ficam no host, fora do container; o container egressa pelo default route do host.</li>
+<li>O modo <code>speed</code> e <code>StrictNodes 0</code> enfraquecem anonimato por design; <code>-pm external</code>/<code>both</code> com proxies públicos quebra opsec completamente.</li>
+<li>Header spoof (<code>haproxy_spoof_tor_browser_headers="yes"</code>) afeta só HTTP em texto claro; HTTPS CONNECT não é tocado. <code>include_security_headers_in_http_response</code> default <code>no</code> preserva headers reais do alvo em achados de pentest.</li>
+<li><code>redact_stats_password="yes"</code> redige a senha de stats em logs/status; a senha real continua em <code>.control_password</code> para o auth do HAProxy e para os helpers de NEWNYM/rotação.</li>
+<li>Bridges exigem teste real em rede restritiva e <code>tor --verify-config</code> com o binário TOR; ver pendências em <code>docs/TODO.md</code>.</li>
+</ul>
+
+
+<h2>6. Comandos úteis</h2>
+
+<pre><code>./g4sp4rz1nh0-docker -i 2 -c 15 -re exit -l
+./g4sp4rz1nh0-docker -i 2 -c 5 -re speed -l -p
+./g4sp4rz1nh0-docker --status
+./g4sp4rz1nh0-docker --shutdown
+dig @127.0.0.1 -p 15353 example.com
+curl -x http://127.0.0.1:63536 https://check.torproject.org/api/ip</code></pre>
+
+<blockquote class="warn">
+<p><strong>Aviso:</strong> verifique o IP e o DNS de saída antes de cada engajamento; não use o tool em alvos sem autorização explícita.</p>
+</blockquote>
+
+<footer class="back-link"><a href="index.html">← Voltar ao índice</a></footer>
+
+</div>
+</body>
+</html>

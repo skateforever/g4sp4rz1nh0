@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contributing to g4sp4rz1nh0</title>
+<meta name="description" content="g4sp4rz1nh0 collaboration guide: extension contract, review checklist, done criteria and session handoff.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<div class="page">
+
+<h1>Contributing to g4sp4rz1nh0</h1>
+
+<p class="lang-switch"><a href="CONTRIBUTING-pt-br.html">Leia isso em Português</a></p>
+
+<nav class="crosslinks" aria-label="Cross-links between documents">
+<a href="index.html">Index</a>
+<a href="g4sp4rz1nh0_how_works_en-us.html">Usage manual</a>
+<a href="sequence-diagram-en-us.html">Sequence diagrams</a>
+<a href="external-proxies-opsec-en-us.html">External proxies</a>
+<a href="tor-opsec-tuning-en-us.html">TOR opsec/tuning</a>
+<a href="TODO.html">Backlog</a>
+</nav>
+
+<p>This document is g4sp4rz1nh0's collaboration playbook: how to propose, review, and land a change so that someone else — or you in a future session with no memory of this one — can continue without re-deriving context. It assumes you have read <a href="g4sp4rz1nh0_how_works_en-us.md"><code>docs/g4sp4rz1nh0_how_works_en-us.md</code></a> and <a href="SEQUENCE-DIAGRAM-en-us.md"><code>docs/SEQUENCE-DIAGRAM-en-us.md</code></a>.</p>
+
+<h2>1. There is already a contract — use it, don't reinvent it</h2>
+
+<p>Before writing code, read §8 “Extension points overview” in the sequence diagram. The base contract is:</p>
+
+<table>
+<thead>
+<tr><th>#</th><th>Change</th><th>Register in</th></tr>
+</thead>
+<tbody>
+<tr><td>①</td><td>Configuration variable</td><td><code>conf.d/g4sp4rz1nh0_&lt;area&gt;.conf</code> + <code>support/templates/&lt;file&gt;.example</code> + central validation</td></tr>
+<tr><td>②</td><td>CLI option</td><td><code>functions/menu.sh</code> (<code>g4sp4rz1nh0_options</code>, <code>_*_modes</code>, <code>_*_types</code> arrays + parser) + <code>functions/usage.sh</code> + <code>functions/check_execution.sh</code></td></tr>
+<tr><td>③</td><td>New component/service</td><td><code>functions/&lt;name&gt;.sh</code> + <code>sources/&lt;name&gt;.sh</code> (when rendering config) + entry source list + <code>functions/run.sh</code> + PID/stop tracking</td></tr>
+<tr><td>④</td><td>New mode/collector</td><td><code>functions/run.sh</code> + conf + validation + summary/status + docs + tests</td></tr>
+</tbody>
+</table>
+
+<p>Do not create parallel option lists, config copies, or alternate loading paths. Options live only in <code>functions/menu.sh</code>; configuration is read only through <code>source_g4sp4rz1nh0_config</code>; templates are copied manually by the user.</p>
+
+<h2>2. Bash and portability rules</h2>
+
+<ul>
+<li>The host may be macOS with <code>/bin/bash</code> 3.2. Do not use <code>declare -A</code>, <code>mapfile</code>, <code>local -A</code>, <code>${var,,}</code>, or <code>${var^^}</code>.</li>
+<li>Config colors use <code>\033</code> (not <code>\e</code>) and help functions must not use a heredoc inside <code>$(...)</code> (it prints literal escapes on bash 3.2). Prefer real escape colors <code>$'\033[33m'</code> in help.</li>
+<li>Randomness uses the <code>random_shuffle</code>, <code>random_line</code>, <code>random_int</code> helpers in <code>functions/utils.sh</code> (portable bash + awk/sort/cut); do not introduce GNU-only <code>shuf</code> or <code>sort -R</code>.</li>
+<li>Prefer <code>awk</code>, <code>sed</code>, and POSIX utilities; test with <code>/bin/bash</code> and, when relevant, simulate a <code>PATH</code> without GNU coreutils.</li>
+<li>Keep comments short and explain why; do not inflate line counts or reformat existing style for taste.</li>
+</ul>
+
+
+<h2>3. Configuration and templates</h2>
+
+<ul>
+<li>Every new knob goes in <strong>one</strong> functional <code>conf.d/</code> file (<code>core</code>, <code>remote</code>, <code>haproxy</code>, <code>privoxy</code>, <code>dns</code>, <code>tor</code>, <code>external_proxies</code>) and its matching <code>.example</code>.</li>
+<li><code>tests/test_config.sh::test_conf_files_match_templates()</code> requires byte-for-byte equality between <code>conf.d/X.conf</code> and <code>support/templates/X.conf.example</code>; edit both before committing.</li>
+<li>Preflight (<code>check_config_files</code>) only alerts and prints the manual <code>cp</code>; never auto-copy templates.</li>
+<li>Derived values (timeouts, health-check Host, etc.) live in <code>sources/</code>/<code>functions/</code>, not in conf.</li>
+<li>Add validation in <code>validate_g4sp4rz1nh0_config</code> for ports/ranges/enums/booleans/URLs; aggregate errors with collector-style banner/colors and exit 1, without rejecting the default config.</li>
+<li>Secrets never go to git: <code>HCLOUD_TOKEN</code>, <code>.control_password</code>, VPN configs, <code>support/proxies/</code>. <code>support/proxies/validated.txt</code> is chmod 600 and gitignored.</li>
+<li>The stats password is redacted by default (<code>redact_stats_password="yes"</code>); new status/log output must use <code>stats_password_display</code>/<code>stats_password_redacted_hint</code>.</li>
+</ul>
+
+
+<h2>4. CLI and help</h2>
+
+<ul>
+<li>Add the option/alias in <code>functions/menu.sh</code> (<code>g4sp4rz1nh0_options</code>, <code>g4sp4rz1nh0_option_takes_value</code>, <code>menu()</code>).</li>
+<li>Document it in <code>functions/usage.sh</code> in collector style: <code>Basic usage:</code>, <code>Options: </code>, <code>Notes:</code>, aligned columns, without breaking wrapper help (<code>g4sp4rz1nh0-docker</code> reuses <code>g4sp4rz1nh0_usage_body with-docker</code>).</li>
+<li>Requirement/conflict rules go in <code>functions/check_execution.sh</code>; preserve relaxing <code>-i/-c/-re</code> in <code>-pm external</code>.</li>
+<li>New wrapper options: implement in <code>g4sp4rz1nh0-docker</code> and update the help note without duplicating the help body.</li>
+</ul>
+
+
+<h2>5. Lifecycle and PIDs</h2>
+
+<ul>
+<li>Every background process needs a trackable PID under the runtime tree: <code>register_runtime_pid "&lt;name&gt;" "$!"</code> in <code>functions/run.sh</code> or its own pidfile (Privoxy <code>--pidfile</code>, HAProxy <code>-p</code>, TOR <code>PidFile</code>, <code>pids/dnsdist.pid</code>).</li>
+<li><code>stop_g4sp4rz1nh0</code> collects tracked PIDs, sends <code>TERM</code>, waits ~2s, then <code>KILL</code> only survivors. Do not use a broad <code>pkill</code>.</li>
+<li>If the component writes config, create its directory in <code>create_directory_structure</code> and add it to the runtime tree; keep HAProxy backend append-only order (TOR -&gt; external SOCKS -&gt; PRIVOXY backend -&gt; TOR Privoxy -&gt; external).</li>
+<li>Respect the read-only/non-root container: do not write to the mounted repo; use <code>/tmp/g4sp4rz1nh0</code> (tmpfs) and skip <code>$HOME</code> when not writable.</li>
+<li>In <code>functions/run.sh</code>, preserve the startup order described in the sequence diagram; any new ordering dependency must be documented there.</li>
+</ul>
+
+
+<h2>6. Review — checklist before opening/merging</h2>
+
+<ul>
+<li>[ ] <code>bash -n</code> on every changed file.</li>
+<li>[ ] <code>/bin/bash tests/run_tests.sh</code> passes (without touching real <code>/tmp/g4sp4rz1nh0</code> or Docker).</li>
+<li>[ ] <code>conf.d/*.conf</code> and <code>support/templates/*.example</code> are in parity; missing-template preflight tested when templates change.</li>
+<li>[ ] No secrets in files/logs; stats password redaction preserved.</li>
+<li>[ ] Entry and wrapper help: <code>./g4sp4rz1nh0 -h</code> and <code>./g4sp4rz1nh0-docker -h</code> rc=0; new notes visible.</li>
+<li>[ ] Config changes pass <code>validate_g4sp4rz1nh0_config</code> (default and current config).</li>
+<li>[ ] Shellcheck has no hard errors (CI uses <code>--severity=error</code> on production).</li>
+<li>[ ] Docs updated: manual, sequence diagram, contributing/TODO when applicable; README when usage changes.</li>
+<li>[ ] No gratuitous refactor in the same commit; one topic per commit.</li>
+</ul>
+
+
+<h2>7. Done criteria</h2>
+
+<p>A change is done when:</p>
+
+<ol>
+<li>the relevant extension-point contract was followed (registered at every required point);</li>
+<li>current default behavior is byte-identical when the feature is disabled (e.g., torrc unchanged without bridges);</li>
+<li>automated tests cover the happy path and at least one error case;</li>
+<li>honest limits/caveats are documented (e.g., missing real HAProxy, VPS, or <code>tor --verify-config</code> test);</li>
+<li>the working tree is clean and the handoff states commit, files touched, tests run, and what remains pending.</li>
+</ol>
+
+
+<p>If a real test could not run (Docker/VPS/tor unavailable), say so explicitly in the summary and record it in <code>docs/TODO.md</code>; never claim something was validated when it was only stub-tested.</p>
+
+<h2>8. Session handoff</h2>
+
+<p>When finishing, leave a short summary:</p>
+
+<ul>
+<li>current branch/commit and what is applied in the working tree;</li>
+<li>changed files and why;</li>
+<li>commands executed and actual results (never invent output);</li>
+<li>caveats and actionable next steps;</li>
+<li>if you touched a running container, state its final state (Up/stopped) and expected endpoint/port.</li>
+</ul>
+
+
+<p>Future sessions should be able to continue by reading <code>git log</code>, <code>docs/TODO.md</code>, and this guide — without relying on chat memory.</p>
+
+<footer class="back-link"><a href="index.html">← Back to index</a></footer>
+
+</div>
+</body>
+</html>

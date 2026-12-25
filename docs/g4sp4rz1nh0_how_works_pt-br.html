@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manual de utilização — g4sp4rz1nh0</title>
+<meta name="description" content="Manual de uso do g4sp4rz1nh0: árvore do repositório, fluxo de execução, configuração em 7 arquivos, modos de proxy, portas e opsec.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<div class="page">
+
+<h1>Manual de utilização — g4sp4rz1nh0</h1>
+
+<p class="lang-switch"><a href="g4sp4rz1nh0_how_works_en-us.html">Read this in English</a></p>
+
+<nav class="crosslinks" aria-label="Links cruzados entre documentos">
+<a href="index.html">Índice</a>
+<a href="CONTRIBUTING-pt-br.html">Guia de colaboração</a>
+<a href="sequence-diagram-pt-br.html">Diagramas de sequência</a>
+<a href="external-proxies-opsec-pt-br.html">Proxies externos</a>
+<a href="tor-opsec-tuning-pt-br.html">TOR opsec/tuning</a>
+<a href="TODO.html">Backlog</a>
+</nav>
+
+<h2>1. O que é o g4sp4rz1nh0 e qual o foco como ferramenta ofensiva</h2>
+
+<p>O <code>g4sp4rz1nh0</code> é um fork do Splitter (https://github.com/renergr1nch/splitter) reorganizado no mesmo padrão de layout do <code>collector</code>. Ele fornece uma malha de proxies para testes black-box: instâncias TOR com seleção de países e modos de relay configuráveis, um HAProxy mestre com frontends HTTP/SOCKS5, Privoxy por instância TOR, balanceamento de DNS via dnsdist, geração de <code>proxychains.conf</code>, e um pool opcional de proxies externos validados (isolado ou em paralelo ao TOR).</p>
+
+<p>O foco ofensivo é sair do host com uma origem controlada e descartável durante um engajamento: o VPN continua no host (fora do runtime), o container Docker egressa pelo default route do host e todo o tráfego dos clientes passa pelos endpoints publicados em <code>127.0.0.1</code> por padrão. O tool também suporta uma frota remota de VPS provisionadas com Terraform/Ansible, cada nó rodando o mesmo projeto atrás do VPN do host.</p>
+
+<blockquote class="warn">
+<p><strong>Aviso:</strong> o g4sp4rz1nh0 gera tráfego e pode quebrar opsec se usado sem cuidado. Proxies públicos gratuitos podem registrar, injetar ou modificar tráfego. Use apenas em alvos com autorização explícita e leia a seção de opsec abaixo.</p>
+</blockquote>
+
+<h2>2. Estrutura em árvore do repositório</h2>
+
+<pre><code>g4sp4rz1nh0/
+├── g4sp4rz1nh0                 entry script: CLI, validação, orquestração local
+├── g4sp4rz1nh0-docker          wrapper do host: Docker local, frota -r, --provision, --shutdown/--status
+├── Dockerfile                  debian:bookworm-slim + tor/privoxy/haproxy/dnsdist/curl/expect/proxychains4
+├── README.md                   documentação de uso do dia a dia
+│
+├── docs/                       documentação estendida (tudo exceto README.md)
+│   ├── g4sp4rz1nh0_how_works_pt-br.md      este manual
+│   ├── g4sp4rz1nh0_how_works_en-us.md      espelho em inglês
+│   ├── SEQUENCE-DIAGRAM-pt-br.md           arquitetura, diagramas e guia de integração
+│   ├── CONTRIBUTING-pt-br.md               guia de colaboração e checklist de revisão
+│   ├── external-proxies-opsec-pt-br.md     proxies externos, validação e opsec
+│   ├── tor-opsec-tuning-pt-br.md           TOR, relay modes, tuning e bridges
+│   ├── TODO.md                             backlog e pontos de atenção
+│   ├── index.html                          índice navegável PT-BR/EN-US
+│   ├── assets/style.css                    estilo compartilhado (sem JS)
+│   └── tools/md_to_html.py                 conversor Markdown → HTML usado nesta pasta
+│
+├── conf.d/                     configuração dividida por função (7 arquivos .conf)
+│   ├── g4sp4rz1nh0_core.conf            cores/datas/user/defaults, runtime root, client path, redação de senha, Docker wrapper
+│   ├── g4sp4rz1nh0_remote.conf          frota remota + provisionamento (Terraform/Ansible)
+│   ├── g4sp4rz1nh0_haproxy.conf         portas HTTP/SOCKS/stats, health checks, header controls
+│   ├── g4sp4rz1nh0_privoxy.conf         instâncias Privoxy
+│   ├── g4sp4rz1nh0_dns.conf             dnsdist DNS load balancer
+│   ├── g4sp4rz1nh0_tor.conf             países, base TOR, bootstrap, bridges, tuning torrc
+│   └── g4sp4rz1nh0_external_proxies.conf pool externo, validação, cache
+│
+├── functions/                  lógica do tool
+│   ├── utils.sh                banner, reset_vars, config loader, validação central, helpers de porta/aleatoriedade, segredos
+│   ├── message.sh              message_info / message_ok / message_error
+│   ├── usage.sh                help no estilo collector
+│   ├── menu.sh                 registro de opções CLI + parser
+│   ├── check_binaries.sh       dependências
+│   ├── check_execution.sh      parâmetros obrigatórios + conflitos + validação de bridges
+│   ├── check_structure.sh      criação da runtime tree /tmp/g4sp4rz1nh0
+│   ├── haproxy.sh              config e ciclo de vida do HAProxy
+│   ├── tor.sh                  instâncias TOR, seleção de relays, NEWNYM, bootstrap
+│   ├── privoxy.sh              instâncias Privoxy (HTTP -&gt; TOR SOCKS5)
+│   ├── dns.sh                  dnsdist (DNS load balancer)
+│   ├── watchdog.sh             rotação de país com -p|--paranoid
+│   ├── external_proxies.sh     fontes remotas, validação, cache e proxies externos
+│   ├── remote.sh               HAProxy mestre para a frota remota
+│   └── run.sh                  orquestração, summary, hold, stop (PIDs rastreados)
+│
+├── sources/                    corpos de configuração renderizados por componente
+│   ├── torrc.sh                torrc por instância
+│   ├── privoxy.sh              config por instância Privoxy
+│   ├── haproxy.sh              HAProxy mestre, health checks, headers
+│   ├── tor_expect.sh           script expect do ControlPort NEWNYM
+│   └── dnsdist.sh              política dnsdist + servidores DNSPort
+│
+├── support/
+│   ├── templates/              7 g4sp4rz1nh0_*.conf.example + proxies.txt.example + README
+│   ├── terraform/              criação de VPS Hetzner Cloud (hcloud)
+│   ├── ansible/                preparo dos nós: Docker + VPN no host + kill switch opcional
+│   ├── proxies/                gitignored: listas locais/validadas
+│   └── user.js                 hardening de Firefox (arkenfox-based)
+│
+├── tests/                      suíte em bash puro (bash 3.2/Linux)
+│   ├── lib.sh                  asserts e helpers temporários
+│   ├── run_tests.sh            runner
+│   ├── test_cli.sh             --help, erros de CLI
+│   ├── test_config.sh          loader, preflight, paridade de templates, bash -n
+│   └── test_external_proxies.sh normalização, parser de fontes, HTML/JSON/CSV
+│
+└── .github/workflows/ci.yml    bash -n + shellcheck + tests</code></pre>
+
+<h2>3. Pontos de entrada e fronteira host/container</h2>
+
+<p>Há dois pontos de entrada e dois modos de execução:</p>
+
+<ul>
+<li><code>./g4sp4rz1nh0</code>: o entry script. Roda dentro do container (quando chamado pelo wrapper com <code>--hold</code>) ou diretamente no host em modo local/validação.</li>
+<li><code>./g4sp4rz1nh0-docker</code>: o wrapper do host. Faz preflight de configuração, build de imagem se necessário, <code>docker run -d --read-only --tmpfs /tmp ... --hold &lt;args&gt;</code>, acompanha o summary e copia a lista validada para o host.</li>
+</ul>
+
+
+<p>O wrapper publica as portas do HAProxy e DNS LB no endereço <code>g4sp4rz1nh0_docker_host_address</code> (default <code>127.0.0.1</code>) e passa <code>HAPROXY_LISTEN_ADDR=0.0.0.0</code> para dentro do container. TOR, Privoxy e dnsdist continuam escutando em loopback/endereço interno conforme o componente. O VPN não entra no container: o egress do container segue o default route do host.</p>
+
+<h2>4. Fluxo de execução</h2>
+
+<ol>
+<li><strong>Wrapper (host)</strong> — <code>check_config_files</code> alerta se algum <code>conf.d/g4sp4rz1nh0_*.conf</code> estiver ausente e imprime o <code>cp</code> manual do template; <code>source_g4sp4rz1nh0_config</code> carrega os 7 arquivos na ordem definida; <code>validate_g4sp4rz1nh0_config</code> valida portas, numéricos, países, booleanos, URLs e campos novos; overrides de ambiente são aplicados.</li>
+<li><strong>Container</strong> — o entry faz o mesmo carregamento/validação, checa binários e parâmetros, e cria a runtime tree em <code>/tmp/g4sp4rz1nh0</code> (root e subdiretórios de <code>tor</code>, <code>privoxy</code>, <code>haproxy</code>, <code>dnsdist.conf</code>, <code>pids/</code>).</li>
+<li><strong>Preparação de segredos</strong> — gera a senha de controle TOR (persistida em <code>.control_password</code>, usada no torrc e no stats auth do HAProxy); por padrão a senha aparece redigida nos logs/status.</li>
+<li><strong>Validação externa (se <code>proxy_mode=external|both</code>)</strong> — carrega o arquivo local <code>external_proxies_file</code>/<code>-pl</code> e as fontes remotas <code>external_proxy_sources</code>, extrai/deduplica candidatos (round-robin entre fontes; cap <code>external_proxy_max_candidates</code>), testa com <code>curl</code> e grava <code>/tmp/g4sp4rz1nh0/proxies_validated.txt</code> + cópia em <code>support/proxies/validated.txt</code>. Com <code>external_proxy_reuse_validated="yes"</code>, o start pode reaproveitar a lista dentro do TTL; <code>--validate-proxies</code> sempre revalida.</li>
+<li><strong>TOR</strong> — se habilitado, aloca países/SocksPort/ControlPort/DNSPort, grava torrcs (incluindo bridges quando <code>tor_use_bridges="yes"</code>), inicia instâncias em background, sobe dnsdist (<code>--supervised</code>) e os loops de <code>--renew-circuits</code> e <code>--status-loop</code>.</li>
+<li><strong>Proxies externos</strong> — se habilitado, sobe uma instância Privoxy por proxy externo validado (HTTP via <code>forward</code>, SOCKS5/auth via <code>forward-socks5</code>), adiciona SOCKS5 sem auth direto ao backend SOCKS do HAProxy, e configura o backend HTTP externo (com health check próprio quando <code>haproxy_health_check_url_external</code> está definido).</li>
+<li><strong>HAProxy</strong> — renderiza config mestre, adiciona backends/servers na ordem append-only (TOR → SOCKS externo → Privoxy TOR → Privoxy externo), inicia HAProxy e imprime endpoints/credenciais (senha redigida por padrão).</li>
+<li><strong>Client helpers</strong> — gera <code>/tmp/g4sp4rz1nh0/proxychains.conf</code>, instala <code>~/.proxychains/proxychains.conf</code> quando gravável, e configura variáveis de proxy no <code>~/.bashrc</code> (quando não é container read-only).</li>
+<li><strong>Hold e encerramento</strong> — <code>--hold</code> mantém o container em foreground; SIGTERM/SIGINT ou <code>--shutdown</code>/<code>--kill</code> encerram somente os PIDs rastreados (TERM, espera ~2s, depois KILL) e removem a runtime tree.</li>
+</ol>
+
+
+<h2>5. Configuração (conf.d)</h2>
+
+<p>A configuração é dividida por função e carregada por <code>g4sp4rz1nh0_config_files</code> em <code>functions/utils.sh</code>. Todos os arquivos têm template correspondente em <code>support/templates/&lt;arquivo&gt;.example</code>; a cópia para <code>conf.d/</code> é manual (o preflight só alerta e imprime o comando <code>cp</code>).</p>
+
+<table>
+<thead>
+<tr><th>Arquivo</th><th>Responsabilidade</th></tr>
+</thead>
+<tbody>
+<tr><td><code>g4sp4rz1nh0_core.conf</code></td><td>cores/datas/user/defaults, raiz de runtime, <code>proxychains_file</code>, <code>redact_stats_password</code>, configurações do wrapper Docker</td></tr>
+<tr><td><code>g4sp4rz1nh0_remote.conf</code></td><td><code>remote_nodes</code>, SSH, diretório remoto, portas base de túneis, master container, <code>provision_*</code></td></tr>
+<tr><td><code>g4sp4rz1nh0_haproxy.conf</code></td><td>caminhos/portas do HAProxy, URI/portas de stats, health checks TOR/externo, timeouts, balanceamento/http-reuse, UA/header controls</td></tr>
+<tr><td><code>g4sp4rz1nh0_privoxy.conf</code></td><td>caminho, diretório, listen address e porta base do Privoxy</td></tr>
+<tr><td><code>g4sp4rz1nh0_dns.conf</code></td><td><code>dns_lb_*</code> (porta interna/host/anúncio, política, timeouts, qps), <code>start_dns_port</code></td></tr>
+<tr><td><code>g4sp4rz1nh0_tor.conf</code></td><td>listas de países, rotação, bootstrap readiness, portas/base TOR, bridges, cache de DataDirectory, leak protection, diretivas de tuning do torrc</td></tr>
+<tr><td><code>g4sp4rz1nh0_external_proxies.conf</code></td><td><code>proxy_mode</code>, arquivo local, fontes remotas, validação, candidatos/ativos, portas Privoxy externas, cache/TTL</td></tr>
+</tbody>
+</table>
+
+<p>A validação central (<code>validate_g4sp4rz1nh0_config</code>) verifica portas 1-65535 e colisões entre SOCKS/HTTP/stats/DNS, inteiros e faixas de timeouts/limites, listas de países <code>{CC}</code>, <code>proxy_mode</code>, booleanos, URLs http(s), entradas de fontes e os novos campos de cache/health externo/bridges.</p>
+
+<h2>6. Modos de proxy e pool externo</h2>
+
+<ul>
+<li><code>-pm tor</code> (default): apenas instâncias TOR.</li>
+<li><code>-pm external</code>: sem TOR, sem dnsdist, sem rotação; apenas proxies externos validados.</li>
+<li><code>-pm both</code>: TOR + proxies externos no mesmo HAProxy mestre.</li>
+</ul>
+
+
+<p>Entradas do pool externo: <code>external_proxies_file</code> (arquivo local, default <code>support/proxies/proxies.txt</code>), <code>-pl|--proxy-list &lt;arquivo&gt;</code> (sobrescreve o arquivo local) e <code>external_proxy_sources</code> (lista de URLs de sites de listas e/ou arquivos locais). Cada entrada de fonte aceita <code>http|&lt;url&gt;</code> ou <code>socks5|&lt;url&gt;</code> para definir o protocolo de linhas <code>host:port</code> sem esquema; URLs sem prefixo assumem <code>http://</code> para linhas bare. O parser aceita texto puro, URLs/credenciais embutidas, JSON/CSV simples e tabelas HTML (<code>&lt;td&gt;IP&lt;/td&gt;&lt;td&gt;PORT&lt;/td&gt;</code>). O arquivo padrão já vem com endpoints públicos (TheSpeedX, monosans, proxy-list.download); edite/limpe conforme sua política de opsec.</p>
+
+<p>Validação: <code>external_proxy_validation_url</code> com <code>attempts</code>, <code>required_success</code>, <code>timeout</code>, <code>workers</code>, <code>max_latency_ms</code>; <code>external_proxy_max_candidates</code> limita candidatos após dedupe (default 200; 0 sem limite); <code>external_proxy_max_active</code> limita quantos proxies entram no HAProxy (default 50). Saídas: <code>/tmp/g4sp4rz1nh0/proxies_validated.txt</code> (runtime), <code>support/proxies/validated.txt</code> (cópia persistente no host), <code>/tmp/g4sp4rz1nh0/proxies_candidates.txt</code> (intermediário). <code>--validate-proxies</code> roda só a validação e força revalidação; o start com <code>-pm external/both</code> usa cache apenas se <code>external_proxy_reuse_validated="yes"</code> e dentro do TTL.</p>
+
+<blockquote class="warn">
+<p><strong>Aviso:</strong> proxies externos públicos podem registrar, injetar ou modificar tráfego. Validação de alcance/latência não atesta integridade, anonimato ou ausência de MITM.</p>
+</blockquote>
+
+<h2>7. TOR: relay modes, rotação, tuning e bridges</h2>
+
+<p>Modos de <code>-re|--relay-enforcing</code>: <code>entry</code> (país como EntryNodes, outro como ExitNodes em round-robin), <code>exit</code> (país como ExitNodes, outro como EntryNodes), <code>speed</code> (mesmo país para entrada/saída, leastconn/safe, <code>StrictNodes 0</code>) e <code>none</code> (sem país forçado; usa <code>accepted_countries</code>, blacklist continua excluída).</p>
+
+<p><code>-p|--paranoid</code> ativa rotação de país: cada instância recebe lifetime aleatório entre <code>keep_same_country_for_at_least</code> e <code>change_country_interval</code> (default 170-200s), uma instância por vez; só roda com <code>my_country_list="RANDOM"</code>, mais de 5 países em uso e modo diferente de <code>none</code>.</p>
+
+<p>O tuning torrc fica em <code>g4sp4rz1nh0_tor.conf</code> (seção de tuning): <code>ConnectionPadding auto</code>, <code>ReducedConnectionPadding 0</code>, <code>NumEntryGuards 0</code>, <code>CircuitsAvailableTimeout 120</code>, <code>MaxCircuitDirtiness 60</code> com jitter, <code>NewCircuitPeriod 30</code>, <code>LearnCircuitBuildTimeout 1</code>, <code>CircuitBuildTimeout 60</code>, <code>CircuitStreamTimeout 20</code>, <code>SocksTimeout</code> derivado (<code>circuit_stream_timeout + minimum_timeout</code>), <code>MaxClientCircuitsPending 1024</code>, SafeSocks/TestSocks/ClientRejectInternalAddresses 1, IPv4-only e <code>ConfluxClientUX latency</code>.</p>
+
+<p>Bridges opcionais: <code>tor_use_bridges="no"</code> (default) ou <code>"yes"</code> + array <code>tor_bridges=("obfs4 &lt;host:port&gt; &lt;fingerprint&gt; cert=... iat-mode=0" ...)</code>, sem a palavra <code>Bridge</code>; quando habilitado cada torrc recebe <code>UseBridges 1</code> e uma linha <code>Bridge</code> por entrada. Tipos suportados na validação: <code>obfs4</code>, <code>meek_lite</code>, <code>snowflake</code>, <code>webtunnel</code> (formato básico <code>&lt;tipo&gt; &lt;host:port&gt;</code>).</p>
+
+<h2>8. Portas, endpoints, DNS LB e client helpers</h2>
+
+<table>
+<thead>
+<tr><th>Endpoint</th><th>Default</th><th>Variável</th></tr>
+</thead>
+<tbody>
+<tr><td>SOCKS5</td><td><code>127.0.0.1:63535</code></td><td><code>haproxy_master_socks_port</code></td></tr>
+<tr><td>HTTP</td><td><code>127.0.0.1:63536</code></td><td><code>haproxy_master_proxy_port</code></td></tr>
+<tr><td>Stats</td><td><code>http://127.0.0.1:63537/g4sp4rz1nh0_tor_status</code></td><td><code>haproxy_master_proxy_stat_port</code> / <code>haproxy_master_proxy_stat_uri</code></td></tr>
+<tr><td>DNS LB (container/interno)</td><td><code>5353</code></td><td><code>dns_lb_port</code></td></tr>
+<tr><td>DNS LB (host Docker)</td><td><code>127.0.0.1:15353</code></td><td><code>dns_lb_host_port</code></td></tr>
+<tr><td>DNS LB (anúncio)</td><td>vazio = host port ou interno</td><td><code>dns_lb_advertise_port</code></td></tr>
+</tbody>
+</table>
+
+<p>Todas as portas são configuráveis; o wrapper, templates e sumários leem as variáveis. Em <code>-pm both</code>, quando <code>haproxy_health_check_url_external</code> é diferente de <code>haproxy_health_check_url</code>, os proxies externos vão para backend próprio e o frontend HTTP divide o tráfego por proporção; caso contrário usam o mesmo backend dos TOR.</p>
+
+<p>Client helpers: <code>proxychains.conf</code> é gerado em <code>/tmp/g4sp4rz1nh0/proxychains.conf</code> e instalado em <code>~/.proxychains/proxychains.conf</code> quando gravável; <code>host_proxychains_type</code> escolhe <code>http</code> ou <code>socks5</code>. O wrapper também imprime snippets de <code>http_proxy</code>/<code>https_proxy</code>/<code>all_proxy</code> para collector/outras tools.</p>
+
+<h2>9. Ciclo de vida, PIDs e frota remota</h2>
+
+<p>O encerramento não usa mais <code>pkill</code> genérico: cada componente registra PID/pidfile sob <code>/tmp/g4sp4rz1nh0/pids/</code> ou seus próprios pidfiles (HAProxy, Privoxy, tor, dnsdist, helpers de renovação/rotação/status). <code>stop_g4sp4rz1nh0</code> coleta os PIDs rastreados, envia <code>TERM</code>, aguarda ~2s e escala para <code>KILL</code> somente nos que sobraram, depois remove a runtime tree. O container usa <code>--init</code>, <code>--read-only</code>, <code>--tmpfs /tmp</code>, <code>--cap-drop ALL</code> e <code>no-new-privileges</code>.</p>
+
+<p>Frota remota (<code>./g4sp4rz1nh0-docker -r ...</code>): antes de sincronizar/subir, <code>remote_preflight</code> valida SSH, Docker/daemon e escrita em <code>remote_repo_dir</code> em cada <code>remote_nodes</code>; aborta sem estado parcial se algum nó falhar. O sync é via tar sobre SSH; cada nó roda em modo local atrás do VPN do host; túneis SSH locais são abertos nas portas base <code>64535</code>/<code>64635</code> e um HAProxy mestre local (<code>--remote-master</code>) distribui os upstreams. Provisionamento: <code>--provision plan|apply|output|configure|destroy</code> usa <code>support/terraform/</code> (Hetzner Cloud, token via <code>HCLOUD_TOKEN</code>) e <code>support/ansible/</code> (Docker + VPN no host + kill switch opcional). O VPN nunca entra no runtime do tool.</p>
+
+<h2>10. Segredos e opsec</h2>
+
+<ul>
+<li><code>redact_stats_password="yes"</code> (default) redige a senha de stats em summary, <code>--status</code>/<code>--status-loop</code>, <code>access.log</code> e logs do container; para revelar use <code>redact_stats_password="no"</code> no <code>g4sp4rz1nh0_core.conf</code> ou <code>G4SP4RZ1NH0_SHOW_SECRETS=yes</code> no ambiente (o auth do HAProxy continua usando a senha real em <code>.control_password</code>).</li>
+<li><code>support/proxies/</code> é gitignored (listas podem conter credenciais); <code>HCLOUD_TOKEN</code> e configs de VPN nunca devem ser commitados.</li>
+<li>O VPN e o firewall/kill switch ficam no host, fora do g4sp4rz1nh0.</li>
+<li>Em <code>-pm speed</code>/<code>-re speed</code> o anonimato é enfraquecido por design (mesmo país, <code>StrictNodes 0</code>); proxies externos públicos quebram opsec/anonymity.</li>
+<li>Header spoof (<code>haproxy_spoof_tor_browser_headers="yes"</code>) só afeta HTTP em texto claro; <code>include_security_headers_in_http_response="no"</code> por padrão para não mascarar headers reais do alvo em achados de pentest.</li>
+</ul>
+
+
+<h2>11. Testes e CI</h2>
+
+<pre><code>/bin/bash tests/run_tests.sh       # 29 testes (config loader/preflight, CLI, external parser/HTML)
+bash -n g4sp4rz1nh0 g4sp4rz1nh0-docker functions/*.sh sources/*.sh conf.d/*.conf
+shellcheck --shell=bash --severity=error g4sp4rz1nh0 g4sp4rz1nh0-docker functions/*.sh sources/*.sh tests/*.sh</code></pre>
+
+<p>O workflow <code>.github/workflows/ci.yml</code> roda <code>bash -n</code>, shellcheck (erros em produção, warnings nos testes com exclusões) e a suíte em <code>ubuntu-latest</code>. Os testes usam <code>mktemp</code> e stubs; não precisam de Docker e não tocam <code>/tmp/g4sp4rz1nh0</code> real.</p>
+
+<h2>12. Referência rápida de comandos</h2>
+
+<pre><code>./g4sp4rz1nh0-docker -i 2 -c 15 -re exit -l       # TOR-only local (imagem auto-build se faltar)
+./g4sp4rz1nh0-docker -i 2 -c 5  -re speed -l -p   # TOR com rotação de países
+./g4sp4rz1nh0-docker --validate-proxies           # baixa fontes + valida, sem subir stack
+./g4sp4rz1nh0-docker -pm external -l              # só proxies externos validados
+./g4sp4rz1nh0-docker -i 2 -c 5 -re exit -l -pm both
+./g4sp4rz1nh0-docker --shutdown                   # stop via SIGTERM + limpeza de PIDs
+./g4sp4rz1nh0-docker --status
+./g4sp4rz1nh0-docker --logs
+./g4sp4rz1nh0-docker -r -i 2 -c 5 -re exit        # frota remota + túneis + master local
+./g4sp4rz1nh0-docker --provision plan|apply|output|configure|destroy</code></pre>
+
+<h2>13. Mais detalhes</h2>
+
+<p>Para cada variável e exemplo de configuração, consulte <code>conf.d/g4sp4rz1nh0_*.conf</code> e <code>support/templates/</code>. Para arquitetura e integração de novos componentes, veja <a href="SEQUENCE-DIAGRAM-pt-br.md"><code>docs/SEQUENCE-DIAGRAM-pt-br.md</code></a> e <a href="CONTRIBUTING-pt-br.md"><code>docs/CONTRIBUTING-pt-br.md</code></a>. Para o risco de proxies externos e o tuning de TOR, veja <a href="external-proxies-opsec-pt-br.md"><code>docs/external-proxies-opsec-pt-br.md</code></a> e <a href="tor-opsec-tuning-pt-br.md"><code>docs/tor-opsec-tuning-pt-br.md</code></a>.</p>
+
+<blockquote class="warn">
+<p><strong>Aviso:</strong> o g4sp4rz1nh0 gera tráfego e altera rotas de saída. Use apenas contra alvos para os quais você tenha autorização explícita.</p>
+</blockquote>
+
+<footer class="back-link"><a href="index.html">← Voltar ao índice</a></footer>
+
+</div>
+</body>
+</html>

@@ -9,6 +9,24 @@ Use it for yourself and take responsibility for your actions if you are using it
 
 If you have any doubts about how it works, go to the splitter page and read the documentation provided there or try to read the code generated here, as it has been modified to make it easier to read and make any modification simpler.</br>
 
+# Documentation
+
+This README covers day-to-day usage. Extended documentation lives under [`docs/`](docs/):
+
+| File | What it is |
+| --- | --- |
+| [`docs/index.html`](docs/index.html) | Navigable index of everything below (PT-BR/EN-US toggle), with suggested reading order |
+| [`docs/g4sp4rz1nh0_how_works_en-us.md`](docs/g4sp4rz1nh0_how_works_en-us.md) / [`pt-br`](docs/g4sp4rz1nh0_how_works_pt-br.md) | Full usage manual: repo tree, execution flow, 7-file config, proxy modes, ports, lifecycle and opsec |
+| [`docs/g4sp4rz1nh0_how_works_en-us.html`](docs/g4sp4rz1nh0_how_works_en-us.html) / [`pt-br`](docs/g4sp4rz1nh0_how_works_pt-br.html) | Browser version of the manual above |
+| [`docs/SEQUENCE-DIAGRAM-en-us.md`](docs/SEQUENCE-DIAGRAM-en-us.md) / [`pt-br`](docs/SEQUENCE-DIAGRAM-pt-br.md) | Architecture, sequence diagrams, and the integration guide for extending the tool |
+| [`docs/sequence-diagram-en-us.html`](docs/sequence-diagram-en-us.html) / [`pt-br`](docs/sequence-diagram-pt-br.html) | Browser version of the sequence diagrams above |
+| [`docs/CONTRIBUTING-en-us.md`](docs/CONTRIBUTING-en-us.md) / [`pt-br`](docs/CONTRIBUTING-pt-br.md) | Collaboration playbook: extension contract, review checklist, done criteria, session handoff |
+| [`docs/CONTRIBUTING-en-us.html`](docs/CONTRIBUTING-en-us.html) / [`pt-br`](docs/CONTRIBUTING-pt-br.html) | Browser version of the contributing guide |
+| [`docs/external-proxies-opsec-en-us.md`](docs/external-proxies-opsec-en-us.md) / [`pt-br`](docs/external-proxies-opsec-pt-br.md) | External proxies: remote list sources, validation, cache, file paths and opsec risks |
+| [`docs/tor-opsec-tuning-en-us.md`](docs/tor-opsec-tuning-en-us.md) / [`pt-br`](docs/tor-opsec-tuning-pt-br.md) | TOR relay modes, paranoid rotation, opsec+speed tuning, DNS LB and bridges |
+| [`docs/TODO.md`](docs/TODO.md) | Backlog and points of attention (real-world validation pending, known limits, future work) |
+| [`docs/tools/md_to_html.py`](docs/tools/md_to_html.py) | Markdown → HTML converter used to render the browser pages under `docs/` |
+
 # Layout
 
 The project follows the same layout as the collector tool:
@@ -16,7 +34,12 @@ The project follows the same layout as the collector tool:
 ```
 g4sp4rz1nh0            entry script (CLI, checks, dispatch)
 g4sp4rz1nh0-docker     host-side wrapper: local Docker run, -r remote fleet, --provision, --shutdown/--status
-Dockerfile             Debian image: tor, privoxy, haproxy, dnsdist, proxychains4, expect, iproute2, procps
+Dockerfile             Debian image: tor, tor-geoipdb, privoxy, haproxy, dnsdist, curl, proxychains4, expect, iproute2, procps
+docs/                  extended documentation (manual, sequence diagrams, CONTRIBUTING, opsec notes, TODO, index.html)
+docs/assets/           shared CSS for the HTML docs (no JavaScript)
+docs/tools/            md_to_html.py Markdown → HTML converter
+tests/                 bash test suite (config loader/preflight, CLI, external proxies)
+.github/workflows/     CI workflow (bash -n, shellcheck, tests)
 support/terraform/             Hetzner Cloud VPS creation (hcloud provider; token via HCLOUD_TOKEN)
 support/ansible/               node prep: Docker + host VPN + optional nftables kill switch
 support/templates/             .example reference configs (g4sp4rz1nh0_*.conf, proxies.txt)
@@ -33,7 +56,7 @@ conf.d/
                        # loaded in order from g4sp4rz1nh0_config_files in functions/utils.sh;
                        # missing files must be copied manually from support/templates/*.example
 functions/
-  utils.sh             banner, reset_vars, env overrides, config validation, port check, secrets, shell proxy
+  utils.sh             banner, reset_vars, config loader, central validation, random helpers, secrets, shell proxy
   message.sh           message_info / message_ok / message_error
   usage.sh             help output
   menu.sh              CLI option registry + menu() + check_argument()
@@ -44,6 +67,7 @@ functions/
   tor.sh               TOR instances, relay selection, circuit renewal
   privoxy.sh           Privoxy instances (HTTP -> TOR SOCKS5)
   dns.sh               dnsdist DNS load balancer config + lifecycle
+  external_proxies.sh  external proxy sources, validation, cache and activation
   watchdog.sh          --paranoid country rotation (internal --country-rotation mode)
   remote.sh            remote master (internal --remote-master mode: HAProxy only)
   run.sh               orchestration, summary, hold (--hold), stop (--kill / --shutdown)

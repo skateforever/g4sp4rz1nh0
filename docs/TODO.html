@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backlog do g4sp4rz1nh0</title>
+<meta name="description" content="Pontos de atenção e backlog do g4sp4rz1nh0: pendências de validação real, limites conhecidos e melhorias futuras.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<div class="page">
+
+<h1>TODO — pontos de atenção para revisitar</h1>
+
+<nav class="crosslinks" aria-label="Links cruzados entre documentos">
+<a href="index.html">Índice</a>
+<a href="g4sp4rz1nh0_how_works_pt-br.html">Manual de uso</a>
+<a href="sequence-diagram-pt-br.html">Diagramas de sequência</a>
+<a href="CONTRIBUTING-pt-br.html">Guia de colaboração</a>
+<a href="external-proxies-opsec-pt-br.html">Proxies externos</a>
+<a href="tor-opsec-tuning-pt-br.html">TOR opsec/tuning</a>
+</nav>
+
+<p>Este arquivo registra o que ficou deliberadamente aberto no g4sp4rz1nh0: decisões que exigem teste/validação humana, limites conhecidos das features recém-integradas e melhorias que só valem a pena se a necessidade aparecer. Não é uma lista de bugs confirmados; cada item precisa de um gatilho concreto ou de um ambiente de teste (Docker real, VPS, rede restritiva).</p>
+
+<h2>Pendências de validação real</h2>
+
+<ul>
+<li><strong>HAProxy em <code>-pm both</code> com <code>haproxy_health_check_url_external</code> distinta.</strong> A renderização do backend <code>EXT_PRIVOXY_INSTANCES</code> e o split <code>use_backend ... { rand(100) lt N }</code> foram validados por stubs/harness; falta subir o HAProxy real com TOR + proxies externos e confirmar que o balanceamento e as health checks se comportam como esperado em produção.</li>
+<li><strong><code>tor --verify-config</code> com bridges habilitadas.</strong> A validação de formato (<code>validate_tor_bridges</code>) e a renderização do torrc (desligado byte-idêntico; ligado com <code>UseBridges 1</code> + linhas <code>Bridge</code>) foram testadas com harness, mas não com o binário <code>tor</code> real (o host de desenvolvimento não tinha <code>tor</code>; o container não foi reiniciado com bridges). Testar obfs4/meek_lite/snowflake/webtunnel em uma rede restritiva e confirmar bootstrap 100%.</li>
+<li><strong>Preflight remoto com VPS reais.</strong> <code>remote_preflight</code> (SSH BatchMode, Docker/daemon, <code>mkdir -p</code> e <code>test -w</code> em <code>remote_repo_dir</code>) foi testado com stubs de <code>ssh</code>/<code>docker</code>; falta validar contra nós Hetzner provisionados pelo <code>support/terraform</code> + <code>support/ansible</code> (incluindo usuário sem root com acesso ao grupo docker e VPN ativa no host).</li>
+<li><strong>CI no GitHub.</strong> <code>.github/workflows/ci.yml</code> roda localmente equivalente (<code>bash -n</code>, shellcheck severity=error, testes), mas ainda não foi observado em um push/PR real no GitHub Actions; confirmar se <code>shellcheck</code> e os testes passam no runner Ubuntu.</li>
+</ul>
+
+
+<h2>Limites conhecidos das features atuais</h2>
+
+<ul>
+<li><strong>Cache da lista validada</strong> (<code>external_proxy_reuse_validated</code>, default <code>no</code>): quando ativado, a lista é reaproveitada dentro de <code>external_proxy_validated_ttl</code>; não há validação incremental nem re-checagem de proxies individuais antes de usar. Proxies públicos morrem em minutos — use TTL curto ou deixe o default revalidando sempre.</li>
+<li><strong>Validação de proxies externos</strong> mede apenas HTTP 1xx-3xx/latência em uma URL; não afere integridade do conteúdo, TLS/MITM, geolocalização real, estabilidade ao longo do tempo ou vazamentos do proxy. Melhorias possíveis: múltiplas URLs/rodadas, score de estabilidade, categoria/geo, exigir HTTPS ou cabeçalhos esperados.</li>
+<li><strong>Fontes públicas default</strong> de <code>external_proxy_sources</code> (TheSpeedX, monosans, proxy-list.download) são listas gratuitas de terceiros: disponibilidade e qualidade variam, e o risco de opsec é inerente. São configuráveis; remova/substitua por fontes confiáveis conforme o engajamento.</li>
+<li><strong>Encerramento por PID rastreado</strong>: se um processo não conseguir escrever seu pidfile antes de um stop imediato, ele não será coletado por <code>stop_g4sp4rz1nh0</code> (mesma classe de limitação de pidfile; evita <code>pkill</code> genérico). Janela de graça do TERM é fixa em ~2s antes do KILL.</li>
+<li><strong>Split de tráfego <code>-pm both</code></strong> com health check externo distinto usa <code>rand(100)</code> por requisição (proporcional às contagens de backends), não round-robin determinístico entre TOR e externos.</li>
+<li><strong>Shellcheck em produção</strong> roda CI apenas em <code>--severity=error</code>; o código legado tem warnings (source dinâmico/SC2154 do config split). Aumentar severidade exigirá limpeza gradual com testes.</li>
+<li><strong>Docs em Markdown/HTML</strong>: o HTML é gerado por <code>docs/tools/md_to_html.py</code> (sem JS, Mermaid aparece como bloco de código); não há renderização inline de diagramas como no <code>sequence-diagram-*.html</code> especial do collector. O fonte Markdown continua sendo a referência para GitHub.</li>
+</ul>
+
+
+<h2>Decisões/expansões que só valem com gatilho concreto</h2>
+
+<ul>
+<li><strong>Reuso/agendamento de validação externa</strong>: além do TTL simples, um cache com timestamp por proxy e refresh em background só se o tempo de validação de 200 candidatos virar gargalo real.</li>
+<li><strong>Bridges + VPN/frota</strong>: testar bridge atrás de VPN de host e em nós remotos; se o bootstrap ficar instável, adicionar health check específico de bridge ou <code>tor_ready_timeout</code> maior por nó.</li>
+<li><strong>Roteamento por alvo/serviço</strong>: separar proxies externos por target/health URL ou tags de país só se surgir necessidade de misturar múltiplas origens no mesmo mês/engajamento.</li>
+<li><strong>Auditoria de segredos</strong>: hoje <code>redact_stats_password="yes"</code> cobre stats/logs; se novos segredos (ex.: tokens de fontes privadas) entrarem em conf/log, estender os helpers de redação e testes.</li>
+<li><strong>Compatibilidade macOS sem coreutils</strong>: helpers de aleatoriedade já são portáteis; falta revisar outros utilitários (<code>tput</code> já tem fallback) caso o host não tenha <code>bash</code> moderno/ferramentas BSD específicas.</li>
+</ul>
+
+
+<h2>O que já está coberto e não precisa revisitar sem sintoma</h2>
+
+<ul>
+<li>Loader central de config (<code>g4sp4rz1nh0_config_files</code>/<code>source_g4sp4rz1nh0_config</code>) e preflight de templates com <code>cp</code> manual.</li>
+<li>Validação central de portas/numéricos/países/booleanos/URLs e dos campos novos (redação, cache, health externo, bridges).</li>
+<li>Tuning TOR opsec+speed, <code>--supervised</code> no dnsdist, <code>tor-geoipdb</code> na imagem e health check <code>http://</code> para Privoxy.</li>
+<li>PIDs rastreados com TERM→KILL, redação de senha de stats por padrão, bridges desligadas deixando torrc idêntico.</li>
+<li>Suíte de 29 testes em bash puro + shellcheck + workflow CI.</li>
+</ul>
+
+
+<footer class="back-link"><a href="index.html">← Voltar ao índice</a></footer>
+
+</div>
+</body>
+</html>

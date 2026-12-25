@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>g4sp4rz1nh0 — sequence diagrams & architecture</title>
+<meta name="description" content="g4sp4rz1nh0 architecture, sequence diagrams and integration guide: host/container boundary, external validation, tracked-PID lifecycle and extension.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<div class="page">
+
+<h1>g4sp4rz1nh0 — architecture, sequence diagrams &amp; integration guide</h1>
+
+<p class="lang-switch"><a href="sequence-diagram-pt-br.html">Leia isso em Português</a></p>
+
+<nav class="crosslinks" aria-label="Cross-links between documents">
+<a href="index.html">Index</a>
+<a href="g4sp4rz1nh0_how_works_en-us.html">Usage manual</a>
+<a href="CONTRIBUTING-en-us.html">Collaboration guide</a>
+<a href="external-proxies-opsec-en-us.html">External proxies</a>
+<a href="tor-opsec-tuning-en-us.html">TOR opsec/tuning</a>
+<a href="TODO.html">Backlog</a>
+</nav>
+
+<p>This document has two jobs:</p>
+
+<ol>
+<li><strong>Explain how g4sp4rz1nh0 runs</strong> — the host/container boundary, components (wrapper, entry, TOR, Privoxy, dnsdist, HAProxy, external validation, helpers), and the full call sequence from <code>g4sp4rz1nh0-docker -i 2 -c 5 -re exit -l</code> to traffic leaving through the proxies.</li>
+<li><strong>Explain how to extend g4sp4rz1nh0</strong> — the configuration, CLI, component, lifecycle, and test contracts a new feature must follow to integrate without breaking the rest.</li>
+</ol>
+
+
+<p>Everything here is derived from the current code (<code>g4sp4rz1nh0</code>, <code>g4sp4rz1nh0-docker</code>, <code>functions/*.sh</code>, <code>sources/*.sh</code>, <code>conf.d/*.conf</code>, <code>tests/</code>), not just README examples. A browser-friendly HTML version is generated from this Markdown at <a href="sequence-diagram-en-us.html"><code>sequence-diagram-en-us.html</code></a>; the Portuguese mirror is <a href="SEQUENCE-DIAGRAM-pt-br.md"><code>SEQUENCE-DIAGRAM-pt-br.md</code></a> / <a href="sequence-diagram-pt-br.html"><code>sequence-diagram-pt-br.html</code></a>.</p>
+
+<h2>Table of contents</h2>
+
+<p><strong>Part A — Using g4sp4rz1nh0</strong></p>
+
+<ul>
+<li><a href="#1-participants-and-boundaries">1. Participants and boundaries</a></li>
+<li><a href="#2-tor-only-startup">2. TOR-only startup</a></li>
+<li><a href="#3-validation-and-startup-with-external-proxies-externalboth">3. Validation and startup with external proxies (<code>external</code>/<code>both</code>)</a></li>
+<li><a href="#4-client-request-path">4. Client request path</a></li>
+<li><a href="#5-circuitcountry-rotation-and-health-checks">5. Circuit/country rotation and health checks</a></li>
+<li><a href="#6-lifecycle-pids-and-shutdown">6. Lifecycle, PIDs and shutdown</a></li>
+<li><a href="#7-remote-fleet-and-provisioning">7. Remote fleet and provisioning</a></li>
+</ul>
+
+
+<p><strong>Part B — Integrating a new feature</strong></p>
+
+<ul>
+<li><a href="#8-extension-points-overview">8. Extension points overview</a></li>
+<li><a href="#9-configuration-and-template-contract">9. Configuration and template contract</a></li>
+<li><a href="#10-cli-and-validation-contract">10. CLI and validation contract</a></li>
+<li><a href="#11-componentsource-and-lifecycle-contract">11. Component/source and lifecycle contract</a></li>
+<li><a href="#12-tests-docs-and-review-contract">12. Tests, docs and review contract</a></li>
+<li><a href="#13-integration-checklist--tor-bridges-example">13. Integration checklist — TOR bridges example</a></li>
+</ul>
+
+
+<h2>1. Participants and boundaries</h2>
+
+<ul>
+<li><strong>Operator</strong> — runs <code>./g4sp4rz1nh0-docker</code> on the host.</li>
+<li><strong>Wrapper (<code>g4sp4rz1nh0-docker</code>)</strong> — reads the same <code>conf.d/g4sp4rz1nh0_*.conf</code> as the entry, validates, builds the image if needed, starts/stops the container, provisions the fleet, writes <code>~/.proxychains/proxychains.conf</code>, copies <code>support/proxies/validated.txt</code>, and runs the remote preflight.</li>
+<li><strong>Docker container</strong> — <code>--read-only</code>, <code>--tmpfs /tmp:...</code>, <code>--cap-drop ALL</code>, <code>--security-opt no-new-privileges</code>, non-root (uid 1000). Runtime tree at <code>/tmp/g4sp4rz1nh0</code>.</li>
+<li><strong>Entry (<code>g4sp4rz1nh0</code>)</strong> — validates config/params/binaries, prepares secrets, starts TOR/Privoxy/dnsdist/HAProxy, prints the summary, holds with <code>--hold</code>, and stops through tracked PIDs.</li>
+<li><strong>Components</strong> — <code>tor</code> (one instance per country/instance), <code>privoxy</code> (HTTP -&gt; TOR SOCKS, plus one per external proxy), <code>dnsdist</code> (DNS LB), <code>haproxy</code> (SOCKS/HTTP/stats frontends), helpers <code>--renew-circuits</code>, <code>--country-rotation</code>, <code>--status-loop</code>.</li>
+<li><strong>Host</strong> — VPN and firewall stay on the host; the container egresses via the host default route.</li>
+<li><strong>Remote fleet (optional)</strong> — Linux nodes with Docker + host VPN; the wrapper syncs the repo with tar/SSH, opens local SSH tunnels, and starts a local master HAProxy (<code>--remote-master</code>).</li>
+</ul>
+
+
+<h2>2. TOR-only startup</h2>
+
+<pre><code>sequenceDiagram
+    autonumber
+    actor U as Operator
+    participant W as g4sp4rz1nh0-docker (host)
+    participant C as Container g4sp4rz1nh0
+    participant E as Entry g4sp4rz1nh0
+    participant T as TOR instances
+    participant P as Privoxy instances
+    participant D as dnsdist
+    participant H as HAProxy master
+    U-&gt;&gt;W: ./g4sp4rz1nh0-docker -i 2 -c 5 -re exit -l
+    W-&gt;&gt;W: check_config_files + source_g4sp4rz1nh0_config
+    W-&gt;&gt;W: validate_g4sp4rz1nh0_config + env overrides
+    W-&gt;&gt;W: ensure_image (build when missing)
+    W-&gt;&gt;C: docker run -d --read-only --tmpfs /tmp ... --hold -i 2 -c 5 ...
+    C-&gt;&gt;E: entry runs
+    E-&gt;&gt;E: config loader + validation + check_binaries + check_execution
+    E-&gt;&gt;E: create_directory_structure /tmp/g4sp4rz1nh0
+    E-&gt;&gt;E: prepare_runtime_secrets (.control_password)
+    E-&gt;&gt;E: choose countries / allocate ports
+    E-&gt;&gt;T: start tor -f tor_&lt;N&gt;.cfg (background, PidFile)
+    E-&gt;&gt;D: create_dnsdist_config + start dnsdist --supervised
+    E-&gt;&gt;E: start --renew-circuits and --status-loop (registered PIDs)
+    E-&gt;&gt;P: start privoxy_&lt;N&gt;.cfg (HTTP -&gt; TOR SocksPort)
+    E-&gt;&gt;H: create_haproxy_config + append backends/servers
+    E-&gt;&gt;H: start haproxy -f master.cfg -p pidfile
+    E-&gt;&gt;E: create proxychains/shell helpers
+    E--&gt;&gt;C: summary + endpoints
+    E-&gt;&gt;T: wait Bootstrapped 100% (tor_ready_timeout)
+    W--&gt;&gt;C: wait_for_summary + copy_validated_proxies_from_container (when applicable)
+    W--&gt;&gt;U: summary + host-facing endpoints + proxychains
+    E-&gt;&gt;E: hold --hold (SIGTERM/SIGINT trap)</code></pre>
+
+<h2>3. Validation and startup with external proxies (<code>external</code>/<code>both</code>)</h2>
+
+<pre><code>sequenceDiagram
+    autonumber
+    actor U as Operator
+    participant W as g4sp4rz1nh0-docker
+    participant E as Entry g4sp4rz1nh0
+    participant S as Remote sources (curl)
+    participant V as Parallel curl validation
+    participant H as HAProxy master
+    participant X as External Privoxy
+    U-&gt;&gt;W: -pm external -l  OR  -i 2 -c 5 -re exit -l -pm both
+    W-&gt;&gt;E: start container with --hold and args
+    E-&gt;&gt;E: load local external_proxies_file/-pl
+    E-&gt;&gt;E: loop external_proxy_sources (http|/socks5| hints)
+    E-&gt;&gt;S: curl -fsSL --connect-timeout --max-time &lt;url&gt;
+    S--&gt;&gt;E: plain text / JSON / CSV / HTML list
+    E-&gt;&gt;E: extract proxies, apply hint to bare lines, dedupe round-robin
+    E-&gt;&gt;E: apply external_proxy_max_candidates
+    alt external_proxy_reuse_validated=yes and file fresh &lt;= TTL
+        E-&gt;&gt;E: reuse proxies_validated.txt (or seed from host validated)
+    else normal validation / --validate-proxies (force)
+        E-&gt;&gt;V: workers in batches, attempts x required_success
+        V-&gt;&gt;V: curl --proxy &lt;proxy&gt; external_proxy_validation_url
+        V--&gt;&gt;E: results sorted by latency
+        E-&gt;&gt;E: write /tmp/g4sp4rz1nh0/proxies_validated.txt + host copy
+    end
+    alt 0 working proxies
+        E--&gt;&gt;W: error and abort before starting any service
+        W--&gt;&gt;U: exit 1
+    else at least 1 working proxy
+        E-&gt;&gt;E: cap external_proxy_max_active
+        E-&gt;&gt;H: create_haproxy_config + SOCKS/HTTP backend
+        E-&gt;&gt;X: one Privoxy per external proxy (forward/forward-socks5)
+        E-&gt;&gt;H: append external servers + EXT_PRIVOXY_INSTANCES backend (when external URL differs)
+        E-&gt;&gt;H: start haproxy + summary
+        E--&gt;&gt;W: published endpoints
+        W-&gt;&gt;W: copy_validated_proxies_from_container
+        W--&gt;&gt;U: summary + proxychains
+    end</code></pre>
+
+<p>Validation contract details:</p>
+
+<ul>
+<li>Each <code>external_proxy_sources[i]</code> is a URL/local file or <code>http|...</code> / <code>socks5|...</code>; the hint only applies to bare <code>host:port</code> lines.</li>
+<li><code>--validate-proxies</code> calls <code>run_external_proxy_validation force</code> and always fetches/validates again.</li>
+<li><code>external_proxy_max_candidates</code> caps total candidates after dedupe/round-robin (default 200; <code>0</code> = unlimited); <code>external_proxy_max_active</code> caps how many enter HAProxy (default 50).</li>
+<li><code>external_proxies_validated_file</code> is runtime (<code>/tmp/g4sp4rz1nh0/proxies_validated.txt</code>); the persistent host copy is <code>external_proxies_host_validated_file</code> (<code>support/proxies/validated.txt</code>).</li>
+</ul>
+
+
+<h2>4. Client request path</h2>
+
+<pre><code>sequenceDiagram
+    autonumber
+    actor Client as Client (curl/browser/collector)
+    participant H as HAProxy master (63535/63536)
+    participant TP as TOR backend
+    participant PP as TOR Privoxy
+    participant PX as External Privoxy
+    participant SX as External SOCKS5 (no-auth)
+    Client-&gt;&gt;H: SOCKS5 127.0.0.1:63535
+    alt TOR backend enabled
+        H-&gt;&gt;TP: SocksPort 127.0.0.1:&lt;5000+N&gt;
+    else no-auth external SOCKS5 proxy
+        H-&gt;&gt;SX: validated host:port
+    end
+    Client-&gt;&gt;H: HTTP proxy 127.0.0.1:63536
+    alt TOR backend enabled
+        H-&gt;&gt;PP: Privoxy_&lt;N&gt; -&gt; TOR SocksPort
+    end
+    alt External backend enabled
+        H-&gt;&gt;PX: Privoxy_ext_&lt;N&gt; -&gt; external HTTP/SOCKS5
+    end
+    Note over H: TCP never replays payload; L7 retry disabled for POST</code></pre>
+
+<p>Health checks: TOR Privoxy backends use <code>haproxy_health_check_url</code> (must be <code>http://</code>); external proxies use <code>haproxy_health_check_url_external</code> when set (otherwise they inherit the TOR URL). SOCKS check is layer4 (<code>inter 2s</code>, <code>rise 10</code>); HTTP check is layer7 (<code>inter 12s</code>, <code>rise 3</code>).</p>
+
+<h2>5. Circuit/country rotation and health checks</h2>
+
+<pre><code>sequenceDiagram
+    autonumber
+    participant E as Entry/tracked PIDs
+    participant T as TOR instances
+    participant Wd as watchdog (--country-rotation)
+    participant Rn as renew (--renew-circuits)
+    participant St as status-loop (--status-loop)
+    E-&gt;&gt;Rn: start infinite loop (registered PID)
+    loop every ~10s per instance (random order)
+        Rn-&gt;&gt;T: expect ControlPort NEWNYM
+    end
+    E-&gt;&gt;Wd: when -p and conditions hold
+    loop random lifetime 170-200s
+        Wd-&gt;&gt;T: choose new country (random_int/random_line)
+        Wd-&gt;&gt;Wd: swap instance DataDirectory cache (when enabled)
+        Wd-&gt;&gt;T: TERM-&gt;KILL instance and restart with new torrc
+    end
+    E-&gt;&gt;St: when status_show_interval &gt; 0
+    loop interval
+        St-&gt;&gt;St: show_runtime_status (password redacted by default)
+    end</code></pre>
+
+<h2>6. Lifecycle, PIDs and shutdown</h2>
+
+<pre><code>sequenceDiagram
+    autonumber
+    participant U as Operator/Wrapper
+    participant E as Entry --hold
+    participant PIDs as Runtime PIDs/pidfiles
+    participant K as Components
+    U-&gt;&gt;E: docker stop (SIGTERM) or --kill/--shutdown
+    E-&gt;&gt;E: trap SIGTERM/SIGINT -&gt; stop_g4sp4rz1nh0
+    E-&gt;&gt;PIDs: collect_runtime_pids (pids/*.pid, haproxy/privoxy/tor pidfiles)
+    E-&gt;&gt;K: terminate_runtime_pids (TERM)
+    E-&gt;&gt;E: wait ~2s (20 x 0.1s)
+    E-&gt;&gt;K: KILL only surviving tracked PIDs
+    E-&gt;&gt;E: rm -rf /tmp/g4sp4rz1nh0
+    W-&gt;&gt;W: docker stop -&gt; remove container (--shutdown)</code></pre>
+
+<p>There is no broad <code>pkill -9 -f /tmp/g4sp4rz1nh0</code> anymore: shutdown uses registered PIDs, avoiding killing unrelated processes. If a component has not written its pidfile before an immediate stop, it is not tracked (known limitation, see TODO).</p>
+
+<h2>7. Remote fleet and provisioning</h2>
+
+<pre><code>sequenceDiagram
+    autonumber
+    actor U as Operator
+    participant W as g4sp4rz1nh0-docker (host)
+    participant N as Remote nodes (SSH)
+    participant M as Local master HAProxy
+    U-&gt;&gt;W: ./g4sp4rz1nh0-docker -r -i 2 -c 5 -re exit
+    W-&gt;&gt;W: build_ssh_args (BatchMode=yes, ConnectTimeout=10)
+    W-&gt;&gt;N: remote_preflight per node (ssh docker info, mkdir -p, test -w)
+    alt any node fails
+        W--&gt;&gt;U: per-node report + abort before sync/tunnel/master
+    else all OK
+        W-&gt;&gt;N: tar | ssh (repo sync)
+        W-&gt;&gt;N: ./g4sp4rz1nh0-docker &lt;args&gt; -l (local mode behind host VPN)
+        W-&gt;&gt;N: ssh -N -L tunnels (64535/64635 base per node)
+        W-&gt;&gt;M: docker run --remote-master (REMOTE_UPSTREAM_SOCKS/HTTP)
+        W--&gt;&gt;U: summary + endpoints
+    end</code></pre>
+
+<p><code>--provision plan|apply|output|configure|destroy</code> runs <code>support/terraform/</code> (Hetzner Cloud, <code>HCLOUD_TOKEN</code>) and <code>support/ansible/</code> (Docker + host VPN + kill switch). <code>outputs.tf</code> prints <code>remote_nodes_hint</code> to paste into <code>conf.d/g4sp4rz1nh0_remote.conf</code>.</p>
+
+<h2>8. Extension points overview</h2>
+
+<table>
+<thead>
+<tr><th>#</th><th>You are adding...</th><th>Must register in</th></tr>
+</thead>
+<tbody>
+<tr><td>①</td><td>Configuration variable</td><td><code>conf.d/g4sp4rz1nh0_&lt;area&gt;.conf</code> + <code>support/templates/&lt;file&gt;.example</code> + central validation when applicable</td></tr>
+<tr><td>②</td><td>CLI option</td><td><code>functions/menu.sh</code> (arrays and parser) + <code>functions/usage.sh</code> + <code>functions/check_execution.sh</code> for conflicts/requirements</td></tr>
+<tr><td>③</td><td>New component/service</td><td><code>functions/&lt;component&gt;.sh</code> + <code>sources/&lt;component&gt;.sh</code> (when rendering config) + entry source list + <code>functions/run.sh</code> orchestration + PID/stop tracking</td></tr>
+<tr><td>④</td><td>New mode/collector</td><td><code>functions/run.sh</code> (orchestration) + conf + validation + summary/status + docs + tests</td></tr>
+</tbody>
+</table>
+
+<h2>9. Configuration and template contract</h2>
+
+<ul>
+<li>Every new knob lives in <strong>one</strong> of the 7 <code>conf.d/g4sp4rz1nh0_*.conf</code> files, in the correct functional area; do not scatter variables across unrelated files.</li>
+<li>Every new variable must exist in the matching <code>.example</code> under <code>support/templates/</code>. <code>tests/test_config.sh::test_conf_files_match_templates()</code> requires byte-for-byte parity between <code>conf.d/X.conf</code> and <code>support/templates/X.conf.example</code>.</li>
+<li>Loading is centralized in <code>g4sp4rz1nh0_config_files</code> (<code>functions/utils.sh</code>) and <code>source_g4sp4rz1nh0_config</code>; do not add manual <code>source</code> calls in entry/wrapper.</li>
+<li>Template copying is manual (preflight only lists missing files and prints <code>cp</code>); never silently auto-copy templates.</li>
+<li>Derived values (HAProxy/Privoxy timeouts, health-check Host, etc.) are computed in <code>sources/</code>/<code>functions/</code>, not stored in conf.</li>
+<li>New fields should be covered by <code>validate_g4sp4rz1nh0_config</code> (port/range/enum/url/boolean) with clear errors that do not reject the default config.</li>
+</ul>
+
+
+<h2>10. CLI and validation contract</h2>
+
+<ul>
+<li>Options and aliases live in <code>functions/menu.sh</code> flat arrays (<code>g4sp4rz1nh0_options</code>, <code>_*-modes</code>, <code>_*_types</code>) — no <code>declare -A</code>/<code>mapfile</code>, because the host is bash 3.2.</li>
+<li>Value-taking options must be added to <code>g4sp4rz1nh0_option_takes_value</code> and to the <code>menu()</code> <code>case</code>.</li>
+<li><code>functions/usage.sh</code> must document the option in collector style (alignment, tabs, real <code>\033</code> colors, no heredoc inside <code>$(...)</code>).</li>
+<li>Required/conflict validation goes in <code>functions/check_execution.sh</code>; <code>-pm external</code> must keep relaxing <code>-i/-c/-re</code> where applicable.</li>
+<li><code>--validate-proxies</code> and <code>-h|--help</code> must keep bypassing <code>check_binaries</code>.</li>
+<li>Any wrapper option must be reflected in <code>g4sp4rz1nh0-docker</code> and the <code>with-docker</code> help, without duplicating the help body.</li>
+</ul>
+
+
+<h2>11. Component/source and lifecycle contract</h2>
+
+<ol>
+<li>Create <code>functions/&lt;name&gt;.sh</code> with start/config/lifecycle and <code>sources/&lt;name&gt;.sh</code> when rendering config; add both to the entry source lists.</li>
+<li>Register the background process as soon as it starts: <code>register_runtime_pid "&lt;name&gt;" "$!"</code> or its own pidfile under the runtime tree (HAProxy/Privoxy/TOR use pidfiles; dnsdist uses <code>pids/dnsdist.pid</code>).</li>
+<li><code>stop_g4sp4rz1nh0</code>/<code>collect_runtime_pids</code> must collect the component without a generic <code>pkill</code>; if using a daemon with pidfile, include it in the collector.</li>
+<li>In <code>functions/run.sh</code>, place the step in the right order; HAProxy backends are append-only: TOR servers -&gt; external SOCKS -&gt; PRIVOXY backend -&gt; TOR Privoxy servers -&gt; external servers.</li>
+<li>If the component writes config under the runtime tree, create directories in <code>create_directory_structure</code> (or use <code>mkdir -p</code> under <code>g4sp4rz1nh0_dir_temp_files</code>).</li>
+<li>Update <code>summary</code>/<code>--status</code>/<code>--status-loop</code> when the component exposes endpoint/state; never print secrets without the redaction helpers.</li>
+<li>Respect <code>proxy_mode</code> (<code>tor|external|both</code>) and the container's read-only/non-root environment.</li>
+</ol>
+
+
+<h2>12. Tests, docs and review contract</h2>
+
+<ul>
+<li>Run <code>bash -n</code> on every changed file and <code>/bin/bash tests/run_tests.sh</code> (must stay 29+ passed).</li>
+<li>Tests must use <code>mktemp</code> and never touch the real <code>/tmp/g4sp4rz1nh0</code> or start Docker; PATH stubs are the standard for external binaries.</li>
+<li>Add tests under <code>tests/</code> rather than disposable manual checks; new <code>tests/test_*.sh</code> files with <code>test_*</code> functions are auto-discovered by the runner.</li>
+<li>Update <code>docs/</code> (manual, sequence diagram, TODO for pending items) and README when usage or contract changes.</li>
+<li>Never commit secrets (<code>HCLOUD_TOKEN</code>, <code>.control_password</code>, VPN configs, <code>support/proxies/</code>). Verify <code>redact_stats_password</code> and logs.</li>
+<li>Keep commits small and explain the changed contract; handoff must list files, tests, and caveats.</li>
+</ul>
+
+
+<h2>13. Integration checklist — TOR bridges example</h2>
+
+<ul>
+<li>[x] Config: <code>tor_use_bridges</code> and <code>tor_bridges</code> in <code>conf.d/g4sp4rz1nh0_tor.conf</code> and its <code>.example</code>.</li>
+<li>[x] Render: <code>sources/torrc.sh</code> emits <code>UseBridges 1</code> + <code>Bridge</code> lines only when enabled.</li>
+<li>[x] Validation: <code>validate_tor_bridges</code> in <code>functions/tor.sh</code>, called from <code>check_execution.sh</code> (skipped in <code>-pm external</code>).</li>
+<li>[x] Docs/help: <code>functions/usage.sh</code>, README, <code>docs/tor-opsec-tuning-*.md</code>.</li>
+<li>[x] Tests: temporary harness with disabled torrc byte-identical and enabled bridges; real <code>tor --verify-config</code> still pending (see TODO).</li>
+<li>[ ] Real run with bridge in a restrictive network + bootstrap verification: pending field testing.</li>
+</ul>
+
+
+<footer class="back-link"><a href="index.html">← Back to index</a></footer>
+
+</div>
+</body>
+</html>

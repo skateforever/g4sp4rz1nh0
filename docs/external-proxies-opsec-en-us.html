@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>External proxies, validation and opsec — g4sp4rz1nh0</title>
+<meta name="description" content="External proxies in g4sp4rz1nh0: remote sources, formats, curl validation, cache/TTL, file paths and opsec risks.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<div class="page">
+
+<h1>External proxies, validation and opsec — g4sp4rz1nh0</h1>
+
+<p class="lang-switch"><a href="external-proxies-opsec-pt-br.html">Leia isso em Português</a></p>
+
+<nav class="crosslinks" aria-label="Cross-links between documents">
+<a href="index.html">Index</a>
+<a href="g4sp4rz1nh0_how_works_en-us.html">Usage manual</a>
+<a href="sequence-diagram-en-us.html">Sequence diagrams</a>
+<a href="CONTRIBUTING-en-us.html">Collaboration guide</a>
+<a href="tor-opsec-tuning-en-us.html">TOR opsec/tuning</a>
+<a href="TODO.html">Backlog</a>
+</nav>
+
+<p>Supporting document for using the external pool with <code>-pm external</code> (isolated, replaces TOR) or <code>-pm both</code> (parallel to TOR), understanding where proxies come from, how they are validated, and the security limits.</p>
+
+<blockquote class="warn">
+<p><strong>Warning:</strong> free/public proxies can log, inject, sell, or modify traffic. g4sp4rz1nh0 validation measures reachability and latency, not integrity, anonymity, real geolocation, or absence of MITM. Use them only in tests that explicitly require a non-TOR egress and with target authorization.</p>
+</blockquote>
+
+<h2>1. Where proxies come from</h2>
+
+<p>g4sp4rz1nh0 combines two candidate origins:</p>
+
+<ol>
+<li><strong>Local file</strong> — <code>external_proxies_file</code> (default <code>support/proxies/proxies.txt</code>, gitignored) or <code>-pl|--proxy-list &lt;file&gt;</code> (overrides the local file). One proxy per line: <code>http://[user:pass@]host:port</code>, <code>socks5://[user:pass@]host:port</code>, or <code>host:port</code> (bare = <code>http://</code>). Template: <code>support/templates/proxies.txt.example</code> (manual copy).</li>
+<li><strong>Remote sources</strong> — <code>external_proxy_sources=()</code> in <code>conf.d/g4sp4rz1nh0_external_proxies.conf</code>. Each entry is an <code>http(s)</code> URL fetched with <code>curl</code> at validation/start or a local file. The shipped conf includes public endpoints (TheSpeedX, monosans, proxy-list.download) for HTTP and SOCKS5; edit, replace, or clear it according to the sites you trust.</li>
+</ol>
+
+
+<p><code>external_proxy_sources</code> entry syntax:</p>
+
+<ul>
+<li><code>https://site/list.txt</code> — bare <code>host:port</code> lines become <code>http://host:port</code>.</li>
+<li><code>socks5|https://site/socks5-list.txt</code> — bare lines become <code>socks5://host:port</code>.</li>
+<li><code>http|https://site/list.txt</code> — forces <code>http://</code> for bare lines.</li>
+<li><code>/path/to/list.txt</code> or <code>socks5|/path/to/list.txt</code> — local file with the same convention.</li>
+<li>Explicit schemes in the content (<code>socks5://...</code>, <code>http://user:pass@...</code>) always win over the source hint.</li>
+</ul>
+
+
+<p>The parser extracts proxies from plain text, embedded URLs/credentials, simple JSON/CSV, and HTML tables (<code>&lt;td&gt;IP&lt;/td&gt;&lt;td&gt;PORT&lt;/td&gt;</code> after flattening tags). Local-file and source candidates are interleaved round-robin, deduped, and capped by <code>external_proxy_max_candidates</code> (default 200; <code>0</code> = unlimited) so thousands of probes are not launched at once.</p>
+
+<h2>2. Real validation before startup</h2>
+
+<p>The start flow (<code>-pm external</code>/<code>-pm both</code>) calls <code>run_external_proxy_validation</code> before starting any service. Standalone validation is <code>./g4sp4rz1nh0-docker --validate-proxies</code> (runs entry on the host) or <code>./g4sp4rz1nh0 --validate-proxies</code> (inside the container/local entry).</p>
+
+<p>Main parameters:</p>
+
+<table>
+<thead>
+<tr><th>Variable</th><th>Default</th><th>Purpose</th></tr>
+</thead>
+<tbody>
+<tr><td><code>external_proxy_validation_url</code></td><td><code>https://www.google.com/</code></td><td>probe URL (http/https)</td></tr>
+<tr><td><code>external_proxy_validation_attempts</code></td><td><code>2</code></td><td>attempts per proxy</td></tr>
+<tr><td><code>external_proxy_validation_required_success</code></td><td><code>2</code></td><td>required HTTP 1xx-3xx successes</td></tr>
+<tr><td><code>external_proxy_validation_timeout</code></td><td><code>8</code></td><td>per-attempt timeout in seconds</td></tr>
+<tr><td><code>external_proxy_validation_workers</code></td><td><code>10</code></td><td>parallel probes per batch</td></tr>
+<tr><td><code>external_proxy_max_latency_ms</code></td><td><code>5000</code></td><td>maximum average latency (0 disables)</td></tr>
+<tr><td><code>external_proxy_max_candidates</code></td><td><code>200</code></td><td>candidate cap after dedupe (0 unlimited)</td></tr>
+<tr><td><code>external_proxy_max_active</code></td><td><code>50</code></td><td>max proxies activated in HAProxy</td></tr>
+<tr><td><code>external_proxy_reuse_validated</code></td><td><code>no</code></td><td>reuse validated list on start when <code>yes</code></td></tr>
+<tr><td><code>external_proxy_validated_ttl</code></td><td><code>1800s</code></td><td>max age of reused list (<code>0</code> = no expiry)</td></tr>
+</tbody>
+</table>
+
+<p><code>--validate-proxies</code> always revalidates (<code>force</code>). Startup reuses the list only with <code>external_proxy_reuse_validated="yes"</code> and within TTL; if the temp file disappeared it seeds from the host copy (<code>support/proxies/validated.txt</code>). If 0 proxies pass, startup aborts before starting HAProxy/Privoxy/TOR.</p>
+
+<p>Outputs:</p>
+
+<ul>
+<li><code>/tmp/g4sp4rz1nh0/proxies_candidates.txt</code> — normalized/deduped candidates (intermediate).</li>
+<li><code>/tmp/g4sp4rz1nh0/proxies_validated.txt</code> — validated list sorted by latency (runtime; inside container it is tmpfs and disappears on stop).</li>
+<li><code>support/proxies/validated.txt</code> — persistent host copy (<code>external_proxies_host_validated_file</code>); written by host <code>--validate-proxies</code> or pulled from the container by the wrapper after startup.</li>
+</ul>
+
+
+<h2>3. How proxies enter HAProxy/Privoxy</h2>
+
+<ul>
+<li>External HTTP: one Privoxy per proxy (<code>forward / host:port</code>); with <code>user:pass@</code>, an actionsfile <code>privoxy_ext_&lt;N&gt;.action</code> injects <code>Proxy-Authorization: Basic &lt;b64&gt;</code> (chmod 600 file).</li>
+<li>External SOCKS5 with or without auth: one Privoxy per proxy using <code>forward-socks5 / [user:pass@]host:port .</code>; no-auth SOCKS5 is also added directly to the HAProxy SOCKS backend.</li>
+<li>If no usable SOCKS5 exists (HTTP-only or auth SOCKS5 only), the SOCKS frontend (<code>haproxy_master_socks_port</code>, default 63535) is omitted and only HTTP (<code>haproxy_master_proxy_port</code>, default 63536) starts; summary/status says so and host proxychains falls back to HTTP.</li>
+<li><code>haproxy_health_check_url_external</code> (empty = inherit <code>haproxy_health_check_url</code>) defines the external HTTP proxies health check. If they can reach the test target but not the default check URL, point the external URL at something they can fetch; otherwise HAProxy marks them DOWN and returns 503.</li>
+<li>In <code>-pm both</code> with a distinct external URL, TOR Privoxy stays in <code>PRIVOXY_INSTANCES</code> while externals use <code>EXT_PRIVOXY_INSTANCES</code>; the HTTP frontend splits traffic proportionally via <code>rand(100)</code>.</li>
+</ul>
+
+
+<h2>4. Opsec and practical recommendations</h2>
+
+<ul>
+<li>Treat free proxies as untrusted origins: they can log URLs/credentials, inject content over HTTP, and drop connections; HTTPS via CONNECT/Privoxy protects the payload if TLS is not intercepted, but metadata (destination, SNI/DNS if leaked) is still exposed to the proxy.</li>
+<li>Do not use <code>-pm external</code>/<code>-pm both</code> for sensitive operations or when strong anonymity is required; prefer TOR-only with an appropriate country/relay mode and host VPN.</li>
+<li>Validate with <code>--validate-proxies</code> before an engagement and keep cache TTL short if enabled; public proxies die within minutes.</li>
+<li>Keep the local list in <code>support/proxies/proxies.txt</code> (gitignored, credentials protected by local permissions) and never commit sources with private credentials.</li>
+<li>Validation only proves the proxy replied 1xx-3xx to the test URL within timeout/latency; it does not prove persistence, real geolocation, or absence of tampering. See <code>docs/TODO.md</code> for planned improvements (stability scoring, multiple validation URLs, richer cache).</li>
+</ul>
+
+
+<h2>5. Quick commands</h2>
+
+<pre><code>cp support/templates/proxies.txt.example support/proxies/proxies.txt   # optional local list
+./g4sp4rz1nh0-docker --validate-proxies
+./g4sp4rz1nh0-docker -pm external -l
+./g4sp4rz1nh0-docker -i 2 -c 5 -re exit -l -pm both</code></pre>
+
+<blockquote class="warn">
+<p><strong>Warning:</strong> never use public proxies for client traffic outside the authorized scope; leakage and misattribution risk belongs to the operator.</p>
+</blockquote>
+
+<footer class="back-link"><a href="index.html">← Back to index</a></footer>
+
+</div>
+</body>
+</html>
