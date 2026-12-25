@@ -13,7 +13,7 @@
 # support/ is excluded from the Docker image via .dockerignore.
 #
 # Input config templates (copy manually to conf.d/):
-#   g4sp4rz1nh0_core.conf.example            colours/dates/user/defaults + runtime root/client path + docker wrapper
+#   g4sp4rz1nh0_core.conf.example            colours/dates/user/defaults + runtime root/client path + redaction + docker wrapper
 #   g4sp4rz1nh0_remote.conf.example          remote fleet + provision settings
 #   g4sp4rz1nh0_haproxy.conf.example         master HTTP/SOCKS/stats ports + health checks + header controls
 #   g4sp4rz1nh0_privoxy.conf.example         Privoxy instance settings

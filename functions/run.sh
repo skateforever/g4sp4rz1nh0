@@ -40,7 +40,10 @@ show_runtime_status(){
     echo "  Stats URL       : http://${advertise_addr}:${haproxy_master_proxy_stat_port}${haproxy_master_proxy_stat_uri}"
     if [[ -s "${g4sp4rz1nh0_control_password_file}" ]]; then
         echo "  Stats user      : ${user_id}"
-        echo "  Stats password  : $(cat "${g4sp4rz1nh0_control_password_file}" 2>/dev/null)"
+        echo "  Stats password  : $(stats_password_display "$(cat "${g4sp4rz1nh0_control_password_file}" 2>/dev/null)")"
+        if stats_password_redacted; then
+            echo "  (stats password redacted; $(stats_password_redacted_hint))"
+        fi
     fi
     if [[ "${dns_lb_enabled}" == "yes" && "${proxy_mode_active}" != "external" ]]; then
         echo "  DNS LB          : ${advertise_addr}:${dns_lb_advertise_port:-${dns_lb_port}} (udp/tcp)"
@@ -151,7 +154,10 @@ show_g4sp4rz1nh0_summary(){
     fi
     echo "       URL      : http://${advertise_addr}:${haproxy_master_proxy_stat_port}${haproxy_master_proxy_stat_uri}" | tee -a "${g4sp4rz1nh0_access_log}"
     echo "       User     : ${user_id}" | tee -a "${g4sp4rz1nh0_access_log}"
-    echo "       Password : ${rand_pass}" | tee -a "${g4sp4rz1nh0_access_log}"
+    echo "       Password : $(stats_password_display "${rand_pass}")" | tee -a "${g4sp4rz1nh0_access_log}"
+    if stats_password_redacted; then
+        echo "       (stats password redacted; $(stats_password_redacted_hint))"
+    fi
     echo "       Do not expose this URL outside your host/VPN."
     echo ""
     echo "  3) Proxy endpoints:"

@@ -364,6 +364,12 @@ apply_env_overrides(){
             printf -v "${_var}" '%s' "${_value}"
         fi
     done
+    # G4SP4RZ1NH0_SHOW_SECRETS=yes reveals the stats password, =no forces
+    # redaction (overrides redact_stats_password from conf.d/g4sp4rz1nh0_core.conf).
+    case "${G4SP4RZ1NH0_SHOW_SECRETS:-}" in
+        yes) redact_stats_password="no" ;;
+        no) redact_stats_password="yes" ;;
+    esac
 }
 
 # port_is_in_use — true when the port already has a listening socket.
@@ -391,6 +397,26 @@ check_port_available(){
         request_port=$((request_port + 1))
     done
     next_port_available="${request_port}"
+}
+
+# stats_password_redacted — true while the stats password is hidden
+# (redact_stats_password="yes" default; unset also redacts).
+stats_password_redacted(){
+    [[ "${redact_stats_password:-yes}" != "no" ]]
+}
+
+# stats_password_display <real> — value to print in summaries/status/logs.
+stats_password_display(){
+    if stats_password_redacted; then
+        printf '%s' "********"
+    else
+        printf '%s' "$1"
+    fi
+}
+
+# stats_password_redacted_hint — how to reveal / read the real password.
+stats_password_redacted_hint(){
+    printf '%s' "set redact_stats_password=\"no\" in conf.d/g4sp4rz1nh0_core.conf or G4SP4RZ1NH0_SHOW_SECRETS=yes to reveal (real value: ${g4sp4rz1nh0_control_password_file})"
 }
 
 # load_control_password — loads the plaintext TOR control password created by

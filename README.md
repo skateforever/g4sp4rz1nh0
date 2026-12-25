@@ -23,7 +23,7 @@ support/templates/             .example reference configs (g4sp4rz1nh0_*.conf, p
 support/user.js                browser hardening (arkenfox-based user.js from upstream splitter; copy to a Firefox profile)
 conf.d/
   g4sp4rz1nh0_core.conf            colours/dates/user/defaults + runtime root/client helper path
-                                   + docker wrapper (image/container/platform/bind addr/limits)
+                                   + stats password redaction + docker wrapper (image/container/platform/bind addr/limits)
   g4sp4rz1nh0_remote.conf          remote fleet (nodes/tunnels/master) + provisioning (terraform/ansible)
   g4sp4rz1nh0_haproxy.conf         master HTTP/SOCKS/stats ports + health checks + header controls
   g4sp4rz1nh0_privoxy.conf         Privoxy instances
@@ -263,6 +263,18 @@ cp support/templates/proxies.txt.example support/proxies/proxies.txt   # manual 
   wrapper mounts `/tmp` tmpfs with `mode=1777` so the runtime tree under
   `/tmp/g4sp4rz1nh0` is writable. Writes to `$HOME` (proxychains/shell proxy)
   are skipped gracefully in the read-only container.
+
+# Stats password redaction
+
+The HAProxy stats password (random `.control_password` in the runtime tree) is
+redacted by default in the startup summary, `--status`/`--status-loop` output,
+`access.log` and container logs (`g4sp4rz1nh0-docker --logs`): it prints
+`********` plus a hint. HAProxy still authenticates with the real password
+(`stats auth` is unchanged). To reveal it, set
+`redact_stats_password="no"` in `conf.d/g4sp4rz1nh0_core.conf`, or override
+per invocation with `G4SP4RZ1NH0_SHOW_SECRETS=yes` (forwarded to the
+container by the wrapper; `=no` forces redaction). The real value stays in
+`/tmp/g4sp4rz1nh0/.control_password` (mode 600) inside the runtime.
 
 # Client helpers (P1)
 

@@ -42,6 +42,11 @@ fi
 [[ -n "${G4SP4RZ1NH0_BIND_ADDRESS:-}" ]] && g4sp4rz1nh0_docker_host_address="${G4SP4RZ1NH0_BIND_ADDRESS}"
 [[ -n "${G4SP4RZ1NH0_PROXY_ADDRESS:-}" ]] && g4sp4rz1nh0_docker_proxy_address="${G4SP4RZ1NH0_PROXY_ADDRESS}"
 [[ -n "${G4SP4RZ1NH0_PROXYCHAINS_TYPE:-}" ]] && host_proxychains_type="${G4SP4RZ1NH0_PROXYCHAINS_TYPE}"
+# Stats password redaction overrides (G4SP4RZ1NH0_SHOW_SECRETS=yes reveals, =no redacts).
+case "${G4SP4RZ1NH0_SHOW_SECRETS:-}" in
+    yes) redact_stats_password="no" ;;
+    no) redact_stats_password="yes" ;;
+esac
 
 # Central config validation (same preflight as the entry script): aborts with
 # exit 1 before touching docker when conf.d has invalid values.
@@ -292,6 +297,7 @@ start_container(){
         --security-opt no-new-privileges
         -e "HAPROXY_LISTEN_ADDR=0.0.0.0"
         -e "G4SP4RZ1NH0_DOCKER_PROXY_ADDRESS=$(g4sp4rz1nh0_advertise_address)"
+        -e "G4SP4RZ1NH0_SHOW_SECRETS=${G4SP4RZ1NH0_SHOW_SECRETS:-}"
         -e "DNS_LB_ADVERTISE_PORT=${dns_lb_host_port:-${dns_lb_port}}"
         -v "${g4sp4rz1nh0_path}:/opt/g4sp4rz1nh0:ro"
         -p "${g4sp4rz1nh0_docker_host_address}:${haproxy_master_socks_port}:${haproxy_master_socks_port}"
@@ -558,6 +564,7 @@ remote_up(){
         --security-opt no-new-privileges
         -e "HAPROXY_LISTEN_ADDR=0.0.0.0"
         -e "G4SP4RZ1NH0_DOCKER_PROXY_ADDRESS=$(g4sp4rz1nh0_advertise_address)"
+        -e "G4SP4RZ1NH0_SHOW_SECRETS=${G4SP4RZ1NH0_SHOW_SECRETS:-}"
         -e "REMOTE_UPSTREAM_SOCKS=${_upstream_socks}"
         -e "REMOTE_UPSTREAM_HTTP=${_upstream_http}"
         -v "${g4sp4rz1nh0_path}:/opt/g4sp4rz1nh0:ro"

@@ -44,7 +44,10 @@ show_remote_master_summary(){
     echo "     2) You can monitor the health of your remote nodes using the following link:"
     echo "        URL:             http://${advertise_addr}:${haproxy_master_proxy_stat_port}${haproxy_master_proxy_stat_uri}" | tee -a "${g4sp4rz1nh0_access_log}"
     echo "        User ID:         ${user_id}" | tee -a "${g4sp4rz1nh0_access_log}"
-    echo "        Random Password: ${rand_pass}" | tee -a "${g4sp4rz1nh0_access_log}"
+    echo "        Random Password: $(stats_password_display "${rand_pass}")" | tee -a "${g4sp4rz1nh0_access_log}"
+    if stats_password_redacted; then
+        echo "        (stats password redacted; $(stats_password_redacted_hint))"
+    fi
     echo " "
     echo "     3) Set the: "
     echo "          3.1) HTTP proxy http://${advertise_addr}:${haproxy_master_proxy_port} in your web browser and enjoy!" | tee -a "${g4sp4rz1nh0_access_log}"

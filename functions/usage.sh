@@ -103,6 +103,8 @@ g4sp4rz1nh0_usage_body(){
     echo -e "\t- Client helpers: ${yellow}/tmp/g4sp4rz1nh0/proxychains.conf${reset} (+ ~/.proxychains when writable); shell proxy env in ~/.bashrc."
     echo -e "\t- VPN and host firewall/kill switch stay on the host, outside g4sp4rz1nh0."
     echo -e "\t- Stop everything with ${yellow}$0 --kill${reset}."
+    echo -e "\t- Stats password is redacted by default (${yellow}********${reset}) in summaries, ${yellow}--status${reset}/${yellow}--status-loop${reset} and logs."
+    echo -e "\t  Reveal it with ${yellow}redact_stats_password=\"no\"${reset} in ${yellow}g4sp4rz1nh0_core.conf${reset} or ${yellow}G4SP4RZ1NH0_SHOW_SECRETS=yes${reset} (HAProxy auth is unchanged)."
     echo ""
     ) 1>&2
 }
