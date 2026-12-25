@@ -223,13 +223,19 @@ validate_g4sp4rz1nh0_config(){
     done
 
     # yes/no booleans
-    local bool_vars=(change_country_onthefly dns_lb_enabled haproxy_spoof_tor_browser_headers include_security_headers_in_http_response release_tor_instance_ready_count tor_http_tunnel_enabled tor_country_datadir_cache)
+    local bool_vars=(change_country_onthefly dns_lb_enabled haproxy_spoof_tor_browser_headers include_security_headers_in_http_response release_tor_instance_ready_count tor_http_tunnel_enabled tor_country_datadir_cache redact_stats_password external_proxy_reuse_validated tor_use_bridges)
     for var in "${bool_vars[@]}"; do
         val="${!var}"
         if [[ "${val}" != "yes" && "${val}" != "no" ]]; then
             errors+=("${var}=\"${val}\" must be yes or no")
         fi
     done
+
+    # validated-list cache TTL: integer seconds with optional s suffix
+    val="${external_proxy_validated_ttl}"
+    if [[ -z "${val}" || ! "${val}" =~ ^[0-9]+s?$ ]]; then
+        errors+=("external_proxy_validated_ttl=\"${val}\" must be a number of seconds (optional s suffix)")
+    fi
 
     # enums
     case "${proxy_mode}" in
@@ -286,6 +292,11 @@ validate_g4sp4rz1nh0_config(){
         errors+=("haproxy_health_check_url is empty (expected http:// URL)")
     elif [[ ! "${val}" =~ ^http://[^[:space:]]+$ ]]; then
         errors+=("haproxy_health_check_url=\"${val}\" must be an http:// URL")
+    fi
+    # Optional external-only health check URL (empty = reuse the one above)
+    val="${haproxy_health_check_url_external:-}"
+    if [[ -n "${val}" && ! "${val}" =~ ^http://[^[:space:]]+$ ]]; then
+        errors+=("haproxy_health_check_url_external=\"${val}\" must be empty or an http:// URL")
     fi
 
     # external proxy sources: [http|socks5|]http(s):// URL or local file path

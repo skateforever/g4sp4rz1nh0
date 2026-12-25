@@ -75,7 +75,7 @@ test_check_config_files_missing_lists_template_and_cp(){
         cp "${REPO_ROOT}/conf.d/${name}" "${T_TMP}/conf.d/"
     done
     cp "${REPO_ROOT}/support/templates/g4sp4rz1nh0_dns.conf.example" "${T_TMP}/support/templates/"
-    cp "${REPO_ROOT}/support/templates/torrc.example" "${T_TMP}/support/templates/"
+    cp "${REPO_ROOT}/support/templates/proxies.txt.example" "${T_TMP}/support/templates/"
 
     local out rc
     out="$(check_config_files "${T_TMP}" 2>&1)"
@@ -84,7 +84,7 @@ test_check_config_files_missing_lists_template_and_cp(){
     assert_contains "${out}" "conf.d/g4sp4rz1nh0_dns.conf" "missing file listed"
     assert_contains "${out}" "template: support/templates/g4sp4rz1nh0_dns.conf.example" "template listed"
     assert_contains "${out}" "cp \"${T_TMP}/support/templates/g4sp4rz1nh0_dns.conf.example\" \"${T_TMP}/conf.d/g4sp4rz1nh0_dns.conf\"" "cp hint"
-    assert_contains "${out}" "support/templates/torrc.example" "reference templates listed"
+    assert_contains "${out}" "support/templates/proxies.txt.example" "reference templates listed"
 }
 
 test_check_config_files_missing_template_warns(){
