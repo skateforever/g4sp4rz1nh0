@@ -262,6 +262,13 @@ cp support/templates/proxies.txt.example support/proxies/proxies.txt   # manual 
   `tor_https_proxy_auth` (`user:pass`) in conf emit `HTTPSProxy` /
   `HTTPSProxyAuthenticator` in every torrc — chain TOR OR traffic through
   another proxy/VPS layer for the layered SPLITTER NETWORK topology.
+- TOR bridges (networks that block direct TOR): set `tor_use_bridges="yes"`
+  and fill `tor_bridges=("obfs4 ..." ...)` in
+  `conf.d/g4sp4rz1nh0_tor.conf` (commented obfs4/meek_lite/snowflake examples
+  in the file; entries omit the `Bridge ` keyword). Every torrc gets
+  `UseBridges 1` plus one `Bridge` line per entry. Enabled with no entries,
+  unknown type, malformed `<type> <host:port>` or duplicate line aborts at
+  startup. Default `"no"` leaves the torrc unchanged.
 - Browser hardening: `support/user.js` (arkenfox-based, from upstream
   splitter) hardens Firefox (remote DNS through SOCKS, WebRTC off, prefetch
   off, etc.). Copy it into a dedicated Firefox profile directory.

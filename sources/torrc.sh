@@ -115,4 +115,13 @@ EOF
             echo "HTTPSProxyAuthenticator ${tor_https_proxy_auth}"
         fi
     fi
+    # Optional bridges (obfs4/meek/snowflake/etc.) for restrictive networks.
+    if [[ "${tor_use_bridges}" == "yes" ]]; then
+        echo "UseBridges 1"
+        local bridge
+        for bridge in "${tor_bridges[@]}"; do
+            [[ -z "${bridge}" ]] && continue
+            echo "Bridge ${bridge}"
+        done
+    fi
 }

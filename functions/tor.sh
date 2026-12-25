@@ -44,6 +44,54 @@ countries_excluding(){
     printf '%s\n' "${country_list}" | tr ',' '\n' | grep -vxF "${exclude}" | paste -sd, -
 }
 
+# validate_tor_bridges — checks tor_use_bridges / tor_bridges before starting
+# TOR. Disabled ("no") accepts anything; "yes" requires a non-empty list of
+# unique "<type> <host:port> ..." lines (no "Bridge " keyword, single line).
+validate_tor_bridges(){
+    local bridge entry_type entry_addr seen="" count=0
+    if [[ "${tor_use_bridges}" != "yes" && "${tor_use_bridges}" != "no" ]]; then
+        message_error "tor_use_bridges must be \"yes\" or \"no\" (got \"${tor_use_bridges}\")."
+        return 1
+    fi
+    [[ "${tor_use_bridges}" == "yes" ]] || return 0
+    for bridge in "${tor_bridges[@]}"; do
+        [[ -z "${bridge}" ]] && continue
+        case "${bridge}" in
+            *$'\n'*|*$'\r'*)
+                message_error "tor_bridges entry must be a single line: \"${bridge}\""
+                return 1
+                ;;
+            Bridge\ *|bridge\ *)
+                message_error "tor_bridges entry must omit the \"Bridge \" keyword: \"${bridge}\""
+                return 1
+                ;;
+        esac
+        read -r entry_type entry_addr _ <<< "${bridge}"
+        case "${entry_type}" in
+            obfs2|obfs3|obfs4|scramblesuit|meek|meek_lite|snowflake|webtunnel|conjure|vanilla) ;;
+            *)
+                message_error "tor_bridges entry has unsupported bridge type \"${entry_type}\": \"${bridge}\""
+                return 1
+                ;;
+        esac
+        if [[ ! "${entry_addr}" =~ ^[^[:space:]:]+:[0-9]+$ ]]; then
+            message_error "tor_bridges entry must start with \"<type> <host:port>\": \"${bridge}\""
+            return 1
+        fi
+        if printf '%s\n' "${seen}" | grep -qxF "${bridge}"; then
+            message_error "duplicate tor_bridges entry: \"${bridge}\""
+            return 1
+        fi
+        seen="${seen}${bridge}"$'\n'
+        count=$((count + 1))
+    done
+    if [[ "${count}" -eq 0 ]]; then
+        message_error "tor_use_bridges=\"yes\" requires at least one entry in tor_bridges (conf.d/g4sp4rz1nh0_tor.conf)."
+        return 1
+    fi
+    return 0
+}
+
 # tor_relay_lines <country> — prints the EntryNodes/ExitNodes/ExcludeNodes
 # directives for the configured relay_enforcing_mode. Shared by the initial
 # instance config and the --country-rotation watchdog, so both paths always

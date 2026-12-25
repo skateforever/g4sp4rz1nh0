@@ -33,6 +33,11 @@ check_parameter_conflicts(){
         exit 1
     fi
 
+    # Bridges only matter when TOR is in use (external mode has no TOR).
+    if [[ "${proxy_mode:-tor}" != "external" ]]; then
+        validate_tor_bridges || exit 1
+    fi
+
     local total_instances=$((countries * instances_per_country))
     local port
     for port in $((start_socks_port + total_instances)) \

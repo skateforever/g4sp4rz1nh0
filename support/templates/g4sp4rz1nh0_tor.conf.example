@@ -79,6 +79,21 @@ tor_do_not_proxy="127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,0.0.0.0/8,
 # NETWORK). Empty = disabled.
 tor_https_proxy=""
 tor_https_proxy_auth=""
+# Optional bridges for networks that block direct TOR connections.
+# tor_use_bridges="yes" emits "UseBridges 1" plus one "Bridge <entry>" line
+# per tor_bridges item in every torrc (disabled="no" leaves torrc unchanged).
+# Entries are written verbatim WITHOUT the "Bridge " keyword:
+#   "<type> <host:port> [fingerprint] [k=v ...]"
+# Types: obfs4, meek, meek_lite, snowflake, webtunnel, conjure, obfs2,
+# obfs3, scramblesuit, vanilla. Get real bridges from
+# https://bridges.torproject.org/ or a trusted channel. Examples:
+#   "obfs4 192.0.2.10:443 1A2B...C3D4 cert=abCd.../efGh... iat-mode=0"
+#   "meek_lite 0.0.2.0:80 1A2B...C3D4 url=https://meek-reflect.appspot.com/ front=www.google.com"
+#   "snowflake 192.0.2.20:80 1A2B...C3D4 url=https://snowflake-broker.torproject.net/ front=cdn.sstatic.net"
+tor_use_bridges="no"
+tor_bridges=(
+    # "obfs4 192.0.2.10:443 1A2B...C3D4 cert=abCd.../efGh... iat-mode=0"
+)
 
 tor_reject_plaintext_ports=""
 tor_warn_plaintext_ports="21,23,25,80,109,110,143"

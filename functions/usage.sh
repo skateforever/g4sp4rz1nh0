@@ -86,6 +86,8 @@ g4sp4rz1nh0_usage_body(){
     echo -e "\t  or ${yellow}-i 2 -c 5 -re exit -l -pm both${reset} (parallel with TOR)."
     echo -e "\t- Configuration is split by function into ${yellow}conf.d/g4sp4rz1nh0_*.conf${reset} (core, remote, haproxy,"
     echo -e "\t  privoxy, dns, tor, external_proxies)."
+    echo -e "\t- TOR bridges (restrictive networks, ${yellow}conf.d/g4sp4rz1nh0_tor.conf${reset}): set ${yellow}tor_use_bridges=\"yes\"${reset} and fill"
+    echo -e "\t  ${yellow}tor_bridges=(\"obfs4 ...\" ...)${reset} without the Bridge keyword; each torrc gets UseBridges 1 + one Bridge line per entry."
     echo -e "\t- Ports are configurable in ${yellow}g4sp4rz1nh0_haproxy.conf${reset} (SOCKS ${haproxy_master_socks_port}, HTTP ${haproxy_master_proxy_port}, stats ${haproxy_master_proxy_stat_port})"
     echo -e "\t  and ${yellow}g4sp4rz1nh0_dns.conf${reset} (container ${dns_lb_port}, host ${dns_lb_host_port:-${dns_lb_port}})."
     echo -e "\t- DNS LB (dnsdist, dns_lb_enabled=\"yes\"): ${yellow}${dns_lb_listen_addr}:${dns_lb_port}${reset} in the runtime (host ${yellow}${dns_lb_host_port:-${dns_lb_port}}${reset})"
