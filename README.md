@@ -321,6 +321,11 @@ location/type/image/ssh key, allowed SSH CIDRs, ansible user/playbook).
 
 Each node is a Linux host with Docker installed and VPN configured ON THE HOST
 (full tunnel) — arranged by support/terraform + support/ansible or manually. Start flow:
+0. preflight every node before touching anything: SSH (non-interactive
+   `BatchMode`/`ConnectTimeout`, honoring `~/.ssh/config`), `docker` binary and
+   daemon (`docker info`), and that `remote_repo_dir` can be created/written.
+   Per-node status is printed; if any node fails the fleet aborts before any
+   sync/start/tunnel/master, so no partial state is left behind;
 1. sync this repository to every node over SSH (`tar` over ssh);
 2. run `./g4sp4rz1nh0-docker <args> -l` on each node (local stack behind the
    node's host VPN);

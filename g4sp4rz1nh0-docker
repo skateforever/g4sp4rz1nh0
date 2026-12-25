@@ -421,6 +421,50 @@ stop_local_tunnels(){
     return 0
 }
 
+# remote_preflight — checks every node (SSH, docker binary + daemon, writable
+# remote_repo_dir) BEFORE any sync/start/tunnel/master is touched. Non-zero
+# return aborts the fleet start with no partial state left behind. Reuses
+# _ssh_args (BatchMode/ConnectTimeout; user ~/.ssh/config still applies).
+remote_preflight(){
+    local node index=0 failed=0 out reason
+    message_info "Remote preflight: ${#remote_nodes[@]} node(s) — ssh, docker, ${remote_repo_dir}..."
+    for node in "${remote_nodes[@]}"; do
+        [[ -z "${node}" ]] && continue
+        index=$((index + 1))
+        out="$(ssh "${_ssh_args[@]}" "${node}" \
+            "if ! command -v docker >/dev/null 2>&1; then printf 'preflight:no-docker'; exit 1; fi
+if ! docker info >/dev/null 2>&1; then printf 'preflight:no-daemon'; exit 1; fi
+if ! mkdir -p '${remote_repo_dir}' 2>/dev/null; then printf 'preflight:no-repo'; exit 1; fi
+if [ ! -w '${remote_repo_dir}' ]; then printf 'preflight:repo-ro'; exit 1; fi
+printf 'preflight:ok'" 2>&1)"
+        case "${out}" in
+            *preflight:ok*)
+                message_ok "Node ${index} (${node}): ssh ok, docker ok, ${remote_repo_dir} writable." ;;
+            *preflight:no-docker*)
+                message_error "Node ${index} (${node}): docker not found on PATH."
+                failed=1 ;;
+            *preflight:no-daemon*)
+                message_error "Node ${index} (${node}): docker daemon not running or not accessible (docker info failed)."
+                failed=1 ;;
+            *preflight:no-repo*)
+                message_error "Node ${index} (${node}): cannot create ${remote_repo_dir}."
+                failed=1 ;;
+            *preflight:repo-ro*)
+                message_error "Node ${index} (${node}): ${remote_repo_dir} is not writable."
+                failed=1 ;;
+            *)
+                reason="$(printf '%s\n' "${out}" | tail -n 1)"
+                message_error "Node ${index} (${node}): SSH failed${reason:+ — ${reason}}."
+                failed=1 ;;
+        esac
+    done
+    if [[ "${failed}" -ne 0 ]]; then
+        message_error "Remote preflight failed — aborting before sync/start (no nodes, tunnels or containers were touched)."
+        return 1
+    fi
+    return 0
+}
+
 remote_up(){
     require_tools
     if [[ "${#remote_nodes[@]}" -eq 0 ]]; then
@@ -428,6 +472,7 @@ remote_up(){
         exit 1
     fi
     build_ssh_args
+    remote_preflight || exit 1
     build_remote_args_string
     ensure_image
     mkdir -p "${remote_state_dir}" 2>/dev/null
@@ -444,13 +489,6 @@ remote_up(){
     for node in "${remote_nodes[@]}"; do
         [[ -z "${node}" ]] && continue
         index=$((index + 1))
-
-        message_info "Remote node ${index}: ${node} — ssh probe..."
-        if ! ssh "${_ssh_args[@]}" "${node}" "true" > /dev/null 2>&1; then
-            message_error "SSH failed for ${node}."
-            message_info "Clean up any already started nodes/tunnels with: $0 --shutdown"
-            exit 1
-        fi
 
         message_info "Syncing repository to ${node}:${remote_repo_dir}..."
         if ! ( tar -C "${g4sp4rz1nh0_path}" --exclude .git --exclude outputs -czf - . \
