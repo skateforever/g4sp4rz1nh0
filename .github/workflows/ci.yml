@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: bash -n
+        run: |
+          for f in g4sp4rz1nh0 g4sp4rz1nh0-docker functions/*.sh sources/*.sh tests/*.sh conf.d/*.conf; do
+            bash -n "$f"
+          done
+
+      - name: shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          shellcheck --version
+          # production: hard errors only (split config/dynamic sources are warning-heavy)
+          shellcheck --shell=bash --severity=error g4sp4rz1nh0 g4sp4rz1nh0-docker functions/*.sh sources/*.sh tests/*.sh
+          # tests: warnings on, except dynamic source/global-variable noise
+          shellcheck --shell=bash --severity=warning --exclude=SC1090,SC2034,SC2154 tests/*.sh
+
+      - name: tests
+        run: bash tests/run_tests.sh
