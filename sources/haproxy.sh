@@ -10,14 +10,70 @@
 #   * haproxy_tor_backend_body                              #
 #   * haproxy_tor_server_line                               #
 #   * haproxy_privoxy_backend_body                          #
+#   * haproxy_external_privoxy_backend_body                 #
 #   * haproxy_privoxy_server_line                           #
 #                                                           #
 #############################################################
+
+# haproxy_external_health_check_url — health-check URL for external proxy
+# backends (empty haproxy_health_check_url_external falls back to
+# haproxy_health_check_url).
+haproxy_external_health_check_url(){
+    if [[ -n "${haproxy_health_check_url_external:-}" ]]; then
+        printf '%s' "${haproxy_health_check_url_external}"
+    else
+        printf '%s' "${haproxy_health_check_url}"
+    fi
+}
+
+# haproxy_privoxy_health_check_url — URL for the main PRIVOXY_INSTANCES
+# backend: external-only pools use the external URL when set (no TOR servers
+# there); otherwise the TOR URL.
+haproxy_privoxy_health_check_url(){
+    if [[ "${tor_enabled}" != "yes" && "${external_enabled}" == "yes" ]]; then
+        haproxy_external_health_check_url
+    else
+        printf '%s' "${haproxy_health_check_url}"
+    fi
+}
+
+# haproxy_external_privoxy_split_enabled — true when TOR and external proxies
+# share the HTTP frontend but need different health-check URLs; external
+# Privoxy servers then go to their own EXT_PRIVOXY_INSTANCES backend.
+haproxy_external_privoxy_split_enabled(){
+    [[ "${tor_enabled}" == "yes" && "${external_enabled}" == "yes" ]] || return 1
+    [[ -n "${haproxy_health_check_url_external:-}" && "${haproxy_health_check_url_external}" != "${haproxy_health_check_url}" ]]
+}
+
+# haproxy_external_privoxy_split_percent — share (1-99) of frontend requests
+# routed to EXT_PRIVOXY_INSTANCES, proportional to the external vs TOR Privoxy
+# backend counts.
+haproxy_external_privoxy_split_percent(){
+    local ext="${external_proxy_active_count:-0}" tor pct total
+    [[ "${ext}" =~ ^[0-9]+$ ]] || ext=0
+    tor=$(( ${countries:-0} * ${instances_per_country:-0} ))
+    total=$(( ext + tor ))
+    if [[ "${total}" -le 0 ]]; then
+        printf '50'
+        return 0
+    fi
+    pct=$(( ext * 100 / total ))
+    if [[ "${pct}" -lt 1 ]]; then
+        pct=1
+    elif [[ "${pct}" -gt 99 ]]; then
+        pct=99
+    fi
+    printf '%s' "${pct}"
+}
 
 # haproxy_config_body — global/defaults/stats/frontends. Backends and server
 # lines are appended after (functions/haproxy.sh) as TOR and PRIVOXY
 # instances come up.
 haproxy_config_body(){
+    local proxy_frontend_extra=""
+    if [[ "${haproxy_enable_http_frontend:-yes}" == "yes" ]] && haproxy_external_privoxy_split_enabled; then
+        proxy_frontend_extra="$(printf '\n    use_backend EXT_PRIVOXY_INSTANCES if { rand(100) lt %s }' "$(haproxy_external_privoxy_split_percent)")"
+    fi
 cat <<EOF
 global
     daemon
@@ -55,7 +111,7 @@ cat <<EOF
 frontend MASTER_PROXY
     bind ${haproxy_listen_addr}:${haproxy_master_proxy_port}
     default_backend PRIVOXY_INSTANCES
-    mode http
+    mode http${proxy_frontend_extra}
 $(haproxy_security_headers_body)
 $(haproxy_spoof_tor_browser_headers_body)
 EOF
@@ -142,18 +198,25 @@ printf '    server EXT_SOCKS_INSTANCE_%s %s:%s check inter %s fall %s rise %s ob
     "$1" "$2" "$3" "${haproxy_health_check_interval_socks}" "${haproxy_health_check_max_fail}" "${haproxy_health_check_min_success_socks}" "${max_concurrent_request}"
 }
 
-# haproxy_health_check_host — host part of haproxy_health_check_url, used as
-# the Host header of the HTTP health checks.
+# haproxy_health_check_host [url] — host part of a health-check URL (defaults
+# to haproxy_health_check_url), used as the Host header of the HTTP checks.
 haproxy_health_check_host(){
-    printf '%s' "${haproxy_health_check_url}" | sed -E 's|^https?://([^/:]+).*|\1|'
+    local url="${1:-${haproxy_health_check_url}}"
+    printf '%s' "${url}" | sed -E 's|^https?://([^/:]+).*|\1|'
 }
 
+# haproxy_privoxy_backend_body [backend_name] [health_check_url] — HTTP backend
+# with the layer7 Privoxy health check. External-only pools pass/derive the
+# external health URL; TOR-only uses haproxy_health_check_url.
 haproxy_privoxy_backend_body(){
+    local backend_name="${1:-PRIVOXY_INSTANCES}"
+    local health_check_url="${2:-}"
+    [[ -n "${health_check_url}" ]] || health_check_url="$(haproxy_privoxy_health_check_url)"
     local health_check_host
-    health_check_host="$(haproxy_health_check_host)"
+    health_check_host="$(haproxy_health_check_host "${health_check_url}")"
 cat <<EOF
 
-backend PRIVOXY_INSTANCES
+backend ${backend_name}
     retries $((retries * countries * instances_per_country))
     option redispatch 1
     option http-server-close
@@ -164,10 +227,17 @@ backend PRIVOXY_INSTANCES
     http-request disable-l7-retry if METH_POST
     http-reuse ${haproxy_http_reuse}
     balance ${load_balancing_algorithm}
-    option httpchk GET ${haproxy_health_check_url} HTTP/1.1
+    option httpchk GET ${health_check_url} HTTP/1.1
     http-check send hdr Host "${health_check_host}" hdr User-Agent "${tor_browser_user_agent}" hdr Accept "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" hdr Accept-Language "en-US,en;q=0.5" hdr Accept-Encoding "gzip, deflate" hdr Connection keep-alive hdr Upgrade-Insecure-Requests 1
     default-server error-limit 1 on-error mark-down
 EOF
+}
+
+# haproxy_external_privoxy_backend_body — dedicated backend for external
+# Privoxy instances when a distinct haproxy_health_check_url_external splits
+# them from the TOR PRIVOXY_INSTANCES backend.
+haproxy_external_privoxy_backend_body(){
+    haproxy_privoxy_backend_body EXT_PRIVOXY_INSTANCES "$(haproxy_external_health_check_url)"
 }
 
 # haproxy_privoxy_server_line <instance> <privoxy_port> [label]

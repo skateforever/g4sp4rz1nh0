@@ -112,7 +112,7 @@ if [[ "${status_loop_check}" == "yes" ]]; then
 fi
 
 if [[ "${validate_proxies_check}" == "yes" ]]; then
-    run_external_proxy_validation || exit $?
+    run_external_proxy_validation force || exit $?
     exit 0
 fi
 

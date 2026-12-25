@@ -36,6 +36,7 @@ reset_vars(){
     unset load_balancing_algorithm haproxy_http_reuse
     unset proxy_mode proxy_mode_check proxy_list_check validate_proxies_check
     unset external_proxy_validated_count external_proxy_active_count external_proxy_socks_direct_count
+    unset external_privoxy_backend_created
     unset haproxy_enable_socks_frontend haproxy_enable_http_frontend tor_enabled external_enabled
     unset my_country_list
     unset rand_pass tor_pass

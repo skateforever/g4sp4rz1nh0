@@ -9,6 +9,8 @@
 #   * add_haproxy_tor_backend / add_haproxy_tor_server      #
 #   * add_haproxy_privoxy_backend                           #
 #   * add_haproxy_privoxy_server                            #
+#   * add_haproxy_external_privoxy_backend                  #
+#   * add_haproxy_external_privoxy_server                   #
 #   * start_haproxy                                         #
 #                                                           #
 #############################################################
@@ -38,8 +40,18 @@ add_haproxy_privoxy_server(){
 
 # add_haproxy_external_privoxy_server <index> <port> — external-proxy Privoxy
 # instance added to the HTTP backend (server name EXT_PRIVOXY_INSTANCE_<n>).
+# When TOR + external proxies need different health-check URLs the dedicated
+# EXT_PRIVOXY_INSTANCES backend is emitted once, right before its first server.
 add_haproxy_external_privoxy_server(){
+    if haproxy_external_privoxy_split_enabled && [[ "${external_privoxy_backend_created:-no}" != "yes" ]]; then
+        add_haproxy_external_privoxy_backend
+        external_privoxy_backend_created="yes"
+    fi
     haproxy_privoxy_server_line "$1" "$2" "EXT_PRIVOXY_INSTANCE" >> "${haproxy_master_proxy_cfg}"
+}
+
+add_haproxy_external_privoxy_backend(){
+    haproxy_external_privoxy_backend_body >> "${haproxy_master_proxy_cfg}"
 }
 
 # add_haproxy_external_socks_server <index> <host> <port> — external SOCKS5

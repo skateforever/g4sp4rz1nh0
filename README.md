@@ -146,7 +146,8 @@ Use third-party proxies from list sites either **instead of TOR** (`-pm
 external`, no TOR instances, no dnsdist, `-p` rotation skipped, TOR flags
 optional) or **in parallel with TOR** (`-pm both`, merged into the same HAProxy
 master). Only proxies that actually work are used: candidates are really probed
-through `curl` before every external/both start, and only proxies with
+through `curl` before every external/both start (unless a fresh validated cache
+is reused), and only proxies with
 `external_proxy_validation_required_success` out of
 `external_proxy_validation_attempts` HTTP 1xx-3xx replies through
 `external_proxy_validation_url` and average latency <=
@@ -181,6 +182,14 @@ cp support/templates/proxies.txt.example support/proxies/proxies.txt   # manual 
   `external_proxies_host_validated_file`
   (`support/proxies/validated.txt`) written by `--validate-proxies` or pulled
   from the container by the Docker wrapper after start.
+- Cache/reuse: `external_proxy_reuse_validated="yes"` (default `no`) lets
+  `-pm external` / `-pm both` reuse the validated list instead of probing all
+  candidates again, as long as it is younger than
+  `external_proxy_validated_ttl` (default `1800s`, optional `s` suffix; `0` =
+  no expiry). The runtime copy is seeded from
+  `external_proxies_host_validated_file` when the temp tree was wiped (also
+  readable inside the read-only container). `--validate-proxies` always
+  validates from scratch.
 - Protocols: external HTTP proxies are fronted by one Privoxy per proxy
   (`forward / host:port`; HTTP `user:pass@` credentials are injected through
   an actionsfile with `Proxy-Authorization: Basic`), external SOCKS5 proxies
@@ -197,13 +206,19 @@ cp support/templates/proxies.txt.example support/proxies/proxies.txt   # manual 
   the wrapper omits the DNS LB / disabled SOCKS5 lines from the host endpoint
   summary and falls back to HTTP in the host proxychains config when SOCKS5 is
   unavailable. When external proxies only reach a specific test target, point
-  `haproxy_health_check_url` at a URL they can fetch so HAProxy keeps them UP
-  (otherwise layer7 checks can mark them DOWN and the master returns 503).
+  `haproxy_health_check_url_external` (or `haproxy_health_check_url` when
+  empty) at a URL they can fetch so HAProxy keeps them UP (otherwise layer7
+  checks can mark them DOWN and the master returns 503). TOR backends always
+  use `haproxy_health_check_url`. With `-pm both` and a distinct external URL,
+  external Privoxy servers are emitted in their own `EXT_PRIVOXY_INSTANCES`
+  backend and the HTTP frontend splits traffic proportionally between both
+  backends.
 - Config keys live in `conf.d/g4sp4rz1nh0_external_proxies.conf`:
   `proxy_mode`, `external_proxies_file`,
   `external_proxy_sources` (remote proxy-list sites/files, with optional
   `http|`/`socks5|` hints), validation URL/attempts/required_success/timeout/
   workers/max_latency_ms/max_candidates/max_active,
+  `external_proxy_reuse_validated`, `external_proxy_validated_ttl`,
   `external_privoxy_start_port`. CLI:
   `-pm|--proxy-mode <tor|external|both>`, `-pl|--proxy-list <file>`,
   `--validate-proxies`.

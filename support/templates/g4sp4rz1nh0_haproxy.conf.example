@@ -19,6 +19,12 @@ haproxy_master_proxy_stat_uri="/g4sp4rz1nh0_tor_status"
 # would be rejected as an invalid proxy request). The Host header is derived
 # from this URL by the HAProxy template.
 haproxy_health_check_url="http://check.torproject.org/"
+# Health-check target for EXTERNAL proxy backends (layer7 via Privoxy). Empty =
+# use haproxy_health_check_url. Must be an http:// URL; the Host header is
+# derived from it. TOR backends always use haproxy_health_check_url. With
+# -pm both and a distinct URL, external Privoxy servers get their own
+# EXT_PRIVOXY_INSTANCES backend and frontend traffic is split proportionally.
+haproxy_health_check_url_external=""
 haproxy_health_check_max_fail="1"
 # HTTP (privoxy) check verifies an actual page fetch through TOR, so rise 3
 # at 12s avoids flapping on a single slow exit.

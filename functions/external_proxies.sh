@@ -8,6 +8,9 @@
 #   * normalize_external_proxy_line / parse_external_proxy    #
 #   * parse_external_proxy_source / load_external_proxy_candidates #
 #   * external_validate_proxy_worker                          #
+#   * external_proxy_validated_ttl_seconds                    #
+#   * external_proxy_file_age_seconds                         #
+#   * reuse_external_proxy_validated_cache                    #
 #   * run_external_proxy_validation                           #
 #   * count_validated_external_proxies                        #
 #   * count_external_socks_direct_proxies                     #
@@ -290,11 +293,77 @@ external_validate_proxy_worker(){
     return 0
 }
 
-# run_external_proxy_validation — loads candidates, runs the validation pool
-# and writes only working proxies (sorted by latency) to
-# ${external_proxies_validated_file} (plus host copy when writable). Also used
-# by the standalone --validate-proxies mode.
+# external_proxy_validated_ttl_seconds — parse external_proxy_validated_ttl
+# (seconds with optional "s" suffix; 0 = no expiry). Invalid/empty = 1800.
+external_proxy_validated_ttl_seconds(){
+    local ttl="${external_proxy_validated_ttl:-1800s}"
+    ttl="${ttl%s}"
+    if [[ ! "${ttl}" =~ ^[0-9]+$ ]]; then
+        ttl=1800
+    fi
+    printf '%s' "${ttl}"
+}
+
+# external_proxy_file_age_seconds <file> — seconds since the file mtime
+# (portable stat: BSD/macOS -f %m, GNU -c %Y); 0 when unknown/future.
+external_proxy_file_age_seconds(){
+    local file="$1" mtime now
+    mtime="$(stat -f '%m' "${file}" 2>/dev/null || stat -c '%Y' "${file}" 2>/dev/null)"
+    [[ "${mtime}" =~ ^[0-9]+$ ]] || { printf '0'; return 0; }
+    now="$(date +%s)"
+    if [[ "${now}" -gt "${mtime}" ]]; then
+        printf '%s' "$((now - mtime))"
+    else
+        printf '0'
+    fi
+}
+
+# reuse_external_proxy_validated_cache — cache hit when
+# external_proxy_reuse_validated="yes" and the validated list is younger than
+# external_proxy_validated_ttl. The runtime copy is seeded from
+# external_proxies_host_validated_file when missing (temp tree wiped at start;
+# also readable inside the read-only container). Fills
+# external_proxy_validated_count and returns 0 on hit, 1 otherwise.
+reuse_external_proxy_validated_cache(){
+    local src="" count age ttl
+    [[ "${external_proxy_reuse_validated:-no}" == "yes" ]] || return 1
+    if [[ -s "${external_proxies_validated_file}" ]]; then
+        src="${external_proxies_validated_file}"
+    elif [[ -n "${external_proxies_host_validated_file}" && -s "${external_proxies_host_validated_file}" ]]; then
+        mkdir -p "$(dirname "${external_proxies_validated_file}")" 2>/dev/null
+        if cp -p "${external_proxies_host_validated_file}" "${external_proxies_validated_file}" 2>/dev/null; then
+            chmod 600 "${external_proxies_validated_file}" 2>/dev/null
+            src="${external_proxies_validated_file}"
+        fi
+    fi
+    [[ -n "${src}" ]] || return 1
+    count="$(grep -c . "${src}" 2>/dev/null)"
+    count="${count:-0}"
+    [[ "${count}" -gt 0 ]] || return 1
+    age="$(external_proxy_file_age_seconds "${src}")"
+    ttl="$(external_proxy_validated_ttl_seconds)"
+    if [[ "${ttl}" -ne 0 && "${age}" -gt "${ttl}" ]]; then
+        return 1
+    fi
+    external_proxy_validated_count="${count}"
+    if [[ "${ttl}" -eq 0 ]]; then
+        message_info "Reusing validated external proxy cache: ${count} proxies (age ${age}s, no expiry)"
+    else
+        message_info "Reusing validated external proxy cache: ${count} proxies (age ${age}s, ttl ${ttl}s)"
+    fi
+    message_info "Validated list: ${external_proxies_validated_file}"
+    return 0
+}
+
+# run_external_proxy_validation [force] — loads candidates, runs the validation
+# pool and writes only working proxies (sorted by latency) to
+# ${external_proxies_validated_file} (plus host copy when writable). Used by
+# the standalone --validate-proxies mode (passes "force" to skip the cache).
 run_external_proxy_validation(){
+    local force="${1:-}"
+    if [[ "${force}" != "force" ]] && reuse_external_proxy_validated_cache; then
+        return 0
+    fi
     local workdir="${g4sp4rz1nh0_dir_temp_files}/proxies_validation"
     if ! command -v curl > /dev/null 2>&1; then
         message_error "curl not found — it is required to validate external proxies."
@@ -359,7 +428,7 @@ run_external_proxy_validation(){
     if [[ -n "${external_proxies_host_validated_file}" ]]; then
         local host_dir
         host_dir="$(dirname "${external_proxies_host_validated_file}")"
-        if mkdir -p "${host_dir}" 2>/dev/null && cp "${external_proxies_validated_file}" "${external_proxies_host_validated_file}" 2>/dev/null; then
+        if mkdir -p "${host_dir}" 2>/dev/null && cp -p "${external_proxies_validated_file}" "${external_proxies_host_validated_file}" 2>/dev/null; then
             chmod 600 "${external_proxies_host_validated_file}" 2>/dev/null
             message_info "Host validated list saved"
             echo "       ${external_proxies_host_validated_file}"
