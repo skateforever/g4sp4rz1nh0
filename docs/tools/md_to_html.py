@@ -18,6 +18,7 @@ CommonMark backslash-escape this corpus actually uses).
 
 Usage:
     python3 docs/tools/md_to_html.py docs/SOME_DOC.md docs/SOME_DOC.html \\
+        --render-mermaid \\
         --lang pt-BR \\
         --title "Título da página" \\
         --description "Descrição de uma linha para <meta name=description>." \\
@@ -28,6 +29,11 @@ Usage:
         --nav sequence-diagram-pt-br.html="Diagramas de sequência" \\
         --nav TODO.md="Backlog"
 
+--render-mermaid renders fenced Mermaid diagrams (sequenceDiagram, flowchart,
+etc.) to inline SVG using kroki.io (fallback mermaid.ink), so the browser page
+works offline without JavaScript; if the network is unavailable the fence is
+left as a code block with a warning. Omit the flag for docs without diagrams.
+
 --lang-switch-href/--lang-switch-label are optional (omit both to skip the
 language-switch line entirely, e.g. for a doc with no bilingual pair).
 --nav may be repeated; order is preserved. --nav-aria and --back-label
@@ -37,8 +43,11 @@ these were originally written for: see git log for `docs: give
 generated HTML docs`).
 """
 import argparse
+import base64
 import re
 import sys
+import urllib.error
+import urllib.request
 
 # --- Markdown body -> HTML ----------------------------------------------
 
@@ -161,6 +170,68 @@ def parse_list(lines, i, base_indent):
     return html, i
 
 
+RENDER_MERMAID = False
+
+
+DIAGRAM_SEQ = 0
+
+
+def sanitize_svg_ids(svg: str, prefix: str) -> str:
+    """Prefix SVG element IDs and internal references so multiple inline SVGs
+    on the same HTML page never collide (Kroki reuses ids like 'container')."""
+    ids = set(re.findall(r'\bid="([^"]+)"', svg))
+    for old in sorted(ids, key=len, reverse=True):
+        new = "%s-%s" % (prefix, old)
+        svg = svg.replace('id="%s"' % old, 'id="%s"' % new)
+        svg = svg.replace("url(#%s)" % old, "url(#%s)" % new)
+        svg = svg.replace('href="#%s"' % old, 'href="#%s"' % new)
+    return svg
+
+
+def render_mermaid_svg(code: str):
+    """Render a Mermaid diagram to inline SVG (kroki.io, fallback mermaid.ink)."""
+    body = code.encode("utf-8")
+    try:
+        req = urllib.request.Request(
+            "https://kroki.io/mermaid/svg",
+            data=body,
+            headers={
+                "Content-Type": "text/plain",
+                "User-Agent": "Mozilla/5.0 (compatible; g4sp4rz1nh0-docs/1.0)",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=40) as resp:
+            svg = resp.read().decode("utf-8")
+        if svg.lstrip().startswith("<svg"):
+            return svg
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        print("warning: kroki mermaid render failed: %s" % exc, file=sys.stderr)
+    try:
+        token = base64.urlsafe_b64encode(body).decode("ascii")
+        ink_req = urllib.request.Request(
+            "https://mermaid.ink/svg/" + token,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; g4sp4rz1nh0-docs/1.0)"},
+        )
+        with urllib.request.urlopen(ink_req, timeout=40) as resp:
+            svg = resp.read().decode("utf-8")
+        if svg.lstrip().startswith("<svg"):
+            return svg
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        print("warning: mermaid.ink render failed: %s" % exc, file=sys.stderr)
+    return None
+
+
+def is_mermaid_fence(code_lines):
+    if not code_lines:
+        return False
+    first = code_lines[0].strip()
+    return first.startswith((
+        "sequenceDiagram", "flowchart", "graph ", "classDiagram",
+        "stateDiagram", "erDiagram", "gantt", "journey", "mindmap",
+    ))
+
+
 def parse_body(lines):
     out = []
     i = 0
@@ -185,6 +256,15 @@ def parse_body(lines):
                 code_lines.append(lines[i])
                 i += 1
             i += 1  # skip closing fence
+            if RENDER_MERMAID and is_mermaid_fence(code_lines):
+                svg = render_mermaid_svg("\n".join(code_lines))
+                if svg:
+                    global DIAGRAM_SEQ
+                    DIAGRAM_SEQ += 1
+                    svg = sanitize_svg_ids(svg, "mermaid-diagram-%d" % DIAGRAM_SEQ)
+                    out.append('<div class="diagram">\n%s\n</div>' % svg)
+                    continue
+                print("warning: leaving mermaid diagram as code block", file=sys.stderr)
             code_text = escape_html("\n".join(code_lines))
             out.append("<pre><code>%s</code></pre>" % code_text)
             continue
@@ -335,7 +415,11 @@ def main(argv=None):
                      help="one crosslink nav entry; repeat in the order they should appear")
     ap.add_argument("--nav-aria", default=None, help="override the nav's aria-label (default depends on --lang)")
     ap.add_argument("--back-label", default=None, help="override the footer back-link text (default depends on --lang)")
+    ap.add_argument("--render-mermaid", action="store_true",
+                    help="render fenced Mermaid diagrams to inline SVG (needs network during generation)")
     args = ap.parse_args(argv)
+    global RENDER_MERMAID
+    RENDER_MERMAID = args.render_mermaid
 
     if bool(args.lang_switch_href) != bool(args.lang_switch_label):
         ap.error("--lang-switch-href and --lang-switch-label must be given together")

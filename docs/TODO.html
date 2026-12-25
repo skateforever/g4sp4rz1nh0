@@ -42,7 +42,7 @@
 <li><strong>Encerramento por PID rastreado</strong>: se um processo não conseguir escrever seu pidfile antes de um stop imediato, ele não será coletado por <code>stop_g4sp4rz1nh0</code> (mesma classe de limitação de pidfile; evita <code>pkill</code> genérico). Janela de graça do TERM é fixa em ~2s antes do KILL.</li>
 <li><strong>Split de tráfego <code>-pm both</code></strong> com health check externo distinto usa <code>rand(100)</code> por requisição (proporcional às contagens de backends), não round-robin determinístico entre TOR e externos.</li>
 <li><strong>Shellcheck em produção</strong> roda CI apenas em <code>--severity=error</code>; o código legado tem warnings (source dinâmico/SC2154 do config split). Aumentar severidade exigirá limpeza gradual com testes.</li>
-<li><strong>Docs em Markdown/HTML</strong>: o HTML é gerado por <code>docs/tools/md_to_html.py</code> (sem JS, Mermaid aparece como bloco de código); não há renderização inline de diagramas como no <code>sequence-diagram-*.html</code> especial do collector. O fonte Markdown continua sendo a referência para GitHub.</li>
+<li><strong>Docs em Markdown/HTML</strong>: o HTML é gerado por <code>docs/tools/md_to_html.py</code> (sem JS); <code>--render-mermaid</code> converte os fences Mermaid em SVG inline via kroki.io (fallback mermaid.ink) no momento da geração — os HTMLs de sequence diagram são estáticos/offline, mas a geração precisa de rede; se falhar, o diagrama fica como bloco de código com warning. O fonte Markdown continua sendo a referência para GitHub.</li>
 </ul>
 
 

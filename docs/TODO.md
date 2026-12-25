@@ -17,7 +17,7 @@ Este arquivo registra o que ficou deliberadamente aberto no g4sp4rz1nh0: decisõ
 - **Encerramento por PID rastreado**: se um processo não conseguir escrever seu pidfile antes de um stop imediato, ele não será coletado por `stop_g4sp4rz1nh0` (mesma classe de limitação de pidfile; evita `pkill` genérico). Janela de graça do TERM é fixa em ~2s antes do KILL.
 - **Split de tráfego `-pm both`** com health check externo distinto usa `rand(100)` por requisição (proporcional às contagens de backends), não round-robin determinístico entre TOR e externos.
 - **Shellcheck em produção** roda CI apenas em `--severity=error`; o código legado tem warnings (source dinâmico/SC2154 do config split). Aumentar severidade exigirá limpeza gradual com testes.
-- **Docs em Markdown/HTML**: o HTML é gerado por `docs/tools/md_to_html.py` (sem JS, Mermaid aparece como bloco de código); não há renderização inline de diagramas como no `sequence-diagram-*.html` especial do collector. O fonte Markdown continua sendo a referência para GitHub.
+- **Docs em Markdown/HTML**: o HTML é gerado por `docs/tools/md_to_html.py` (sem JS); `--render-mermaid` converte os fences Mermaid em SVG inline via kroki.io (fallback mermaid.ink) no momento da geração — os HTMLs de sequence diagram são estáticos/offline, mas a geração precisa de rede; se falhar, o diagrama fica como bloco de código com warning. O fonte Markdown continua sendo a referência para GitHub.
 
 ## Decisões/expansões que só valem com gatilho concreto
 

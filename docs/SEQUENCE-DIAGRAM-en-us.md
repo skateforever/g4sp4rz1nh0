@@ -147,7 +147,7 @@ sequenceDiagram
     alt External backend enabled
         H->>PX: Privoxy_ext_<N> -> external HTTP/SOCKS5
     end
-    Note over H: TCP never replays payload; L7 retry disabled for POST
+    Note over H: TCP never replays payload, L7 retry disabled for POST
 ```
 
 Health checks: TOR Privoxy backends use `haproxy_health_check_url` (must be `http://`); external proxies use `haproxy_health_check_url_external` when set (otherwise they inherit the TOR URL). SOCKS check is layer4 (`inter 2s`, `rise 10`); HTTP check is layer7 (`inter 12s`, `rise 3`).

@@ -227,3 +227,8 @@ ul.doc-list .status {
   border-radius: 4px;
   padding: 0.15em 0.5em;
 }
+
+
+/* Inline SVG diagrams rendered from Markdown Mermaid fences (md_to_html.py --render-mermaid) */
+.diagram{margin:1.5rem 0; overflow-x:auto; text-align:center;}
+.diagram svg{max-width:100%; height:auto;}
