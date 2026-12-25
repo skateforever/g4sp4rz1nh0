@@ -1,9 +1,9 @@
 # g4sp4rz1nh0 — support/templates
 #
-# Reference examples of the configuration files g4sp4rz1nh0 renders at
-# runtime. They live in /tmp/g4sp4rz1nh0/ (tor/, privoxy/, haproxy/,
-# dnsdist.conf, proxychains.conf) and are regenerated on every run from
-# conf.d/g4sp4rz1nh0_*.conf + sources/*.sh.
+# Reference examples of the configuration files loaded from conf.d/.
+# Runtime files in /tmp/g4sp4rz1nh0/ (tor/, privoxy/, haproxy/,
+# dnsdist.conf, proxychains.conf) are generated on every run from
+# conf.d/g4sp4rz1nh0_*.conf + sources/*.sh and have no static templates here.
 #
 # These .example files are documentation only: edit the matching file in
 # conf.d/ (or the functions in sources/) — not these files — to change behavior.
@@ -21,10 +21,5 @@
 #   g4sp4rz1nh0_tor.conf.example             TOR countries/base/bootstrap/tuning settings
 #   g4sp4rz1nh0_external_proxies.conf.example  external proxy pool + validation
 #
-# Other example files (documentation / runtime data):
-#   torrc.example                   per-instance TOR config (generated)
-#   haproxy.cfg.example             master HAProxy config (generated)
-#   privoxy.conf.example            per-instance Privoxy config (generated)
-#   dnsdist.conf.example            dnsdist DNS load balancer (generated)
-#   proxychains.conf.example        proxychains-ng config (generated)
+# Runtime data example:
 #   proxies.txt.example             external proxy candidates (cp manually to support/proxies/proxies.txt)

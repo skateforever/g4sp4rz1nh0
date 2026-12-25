@@ -106,7 +106,7 @@ check_config_files(){
         fi
     done
     echo -e "  Reference config templates available in support/templates:"
-    for template in torrc.example haproxy.cfg.example privoxy.conf.example dnsdist.conf.example proxychains.conf.example proxies.txt.example; do
+    for template in g4sp4rz1nh0_core.conf.example g4sp4rz1nh0_remote.conf.example g4sp4rz1nh0_haproxy.conf.example g4sp4rz1nh0_privoxy.conf.example g4sp4rz1nh0_dns.conf.example g4sp4rz1nh0_tor.conf.example g4sp4rz1nh0_external_proxies.conf.example proxies.txt.example; do
         [[ -f "${repo_path}/support/templates/${template}" ]] && echo -e "    - support/templates/${template}"
     done
     echo -e "  Copy the needed configuration file(s) into conf.d and rerun.\\n"

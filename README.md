@@ -19,7 +19,7 @@ g4sp4rz1nh0-docker     host-side wrapper: local Docker run, -r remote fleet, --p
 Dockerfile             Debian image: tor, privoxy, haproxy, dnsdist, proxychains4, expect, iproute2, procps
 support/terraform/             Hetzner Cloud VPS creation (hcloud provider; token via HCLOUD_TOKEN)
 support/ansible/               node prep: Docker + host VPN + optional nftables kill switch
-support/templates/             .example reference configs (g4sp4rz1nh0_*.conf, torrc, haproxy.cfg, privoxy.conf, dnsdist.conf, proxychains.conf)
+support/templates/             .example reference configs (g4sp4rz1nh0_*.conf, proxies.txt)
 support/user.js                browser hardening (arkenfox-based user.js from upstream splitter; copy to a Firefox profile)
 conf.d/
   g4sp4rz1nh0_core.conf            colours/dates/user/defaults + runtime root/client helper path
