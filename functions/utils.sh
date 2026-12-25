@@ -5,6 +5,7 @@
 #                                                           #
 #   * banner                                                #
 #   * reset_vars                                            #
+#   * validate_g4sp4rz1nh0_config                           #
 #   * check_port_available / port_is_in_use                 #
 #   * prepare_runtime_secrets / load_control_password       #
 #   * configure_shell_proxy                                 #
@@ -112,6 +113,225 @@ check_config_files(){
     done
     echo -e "  Copy the needed configuration file(s) into conf.d and rerun.\\n"
     return 1
+}
+
+# validate_g4sp4rz1nh0_config — preflight validation of the values loaded from
+# conf.d + env overrides. Checks ports (1-65535, no collisions among the five
+# published endpoints), numeric settings, {CC} country lists, proxy_mode,
+# yes/no booleans and http(s) validation/source URLs. Prints every problem
+# with the collector-style banner and returns 1 (callers exit 1).
+validate_g4sp4rz1nh0_config(){
+    local red_f="\033[31m" yellow_f="\033[33m" reset_f="\033[0m"
+    local errors=()
+    local var val spec rest token entry prefix num i
+    local seen_vars=() seen_vals=()
+
+    # integer settings: "var min max" (empty is invalid)
+    local numeric_specs=(
+        "minimum_timeout 1 86400"
+        "tor_ready_timeout 0 86400"
+        "haproxy_master_client_timeout 1 86400"
+        "haproxy_health_check_max_fail 1 1000"
+        "haproxy_health_check_min_success_http 1 1000"
+        "haproxy_health_check_min_success_socks 1 1000"
+        "retries 0 10000"
+        "max_concurrent_request 1 100000"
+        "status_show_interval 0 86400"
+        "keep_same_country_for_at_least 1 86400"
+        "change_country_interval 1 86400"
+        "tor_circuit_build_timeout 1 3600"
+        "tor_circuits_available_timeout 1 3600"
+        "tor_circuit_stream_timeout 1 3600"
+        "tor_new_circuit_period 1 86400"
+        "tor_max_circuit_dirtiness 1 86400"
+        "tor_max_client_circuits_pending 1 100000"
+        "external_proxy_validation_attempts 1 100"
+        "external_proxy_validation_required_success 1 100"
+        "external_proxy_validation_timeout 1 600"
+        "external_proxy_validation_workers 1 1000"
+        "external_proxy_max_latency_ms 0 600000"
+        "external_proxy_max_active 0 65535"
+        "external_proxy_max_candidates 0 100000000"
+    )
+    for spec in "${numeric_specs[@]}"; do
+        var="${spec%% *}"
+        rest="${spec#* }"
+        val="${!var}"
+        if [[ -z "${val}" ]]; then
+            errors+=("${var} is empty (must be an integer, ${rest// /-})")
+            continue
+        fi
+        if [[ ! "${val}" =~ ^[0-9]+$ ]]; then
+            errors+=("${var}=\"${val}\" is not an integer")
+            continue
+        fi
+        num=$((10#${val}))
+        if (( num < ${rest%% *} || num > ${rest#* } )); then
+            errors+=("${var}=${val} is out of range (${rest// /-})")
+        fi
+    done
+
+    # CLI-only values: empty at preflight unless set; when present, positive.
+    for var in countries instances_per_country; do
+        val="${!var}"
+        [[ -z "${val}" ]] && continue
+        if [[ ! "${val}" =~ ^[0-9]+$ ]] || (( 10#${val} < 1 )); then
+            errors+=("${var}=\"${val}\" must be a positive integer")
+        fi
+    done
+
+    # published endpoints: integer 1-65535 and pairwise distinct
+    local port_vars=(haproxy_master_socks_port haproxy_master_proxy_port haproxy_master_proxy_stat_port dns_lb_port dns_lb_host_port)
+    for var in "${port_vars[@]}"; do
+        val="${!var}"
+        if [[ -z "${val}" ]]; then
+            errors+=("${var} is empty (must be a port 1-65535)")
+            continue
+        fi
+        if [[ ! "${val}" =~ ^[0-9]+$ ]]; then
+            errors+=("${var}=\"${val}\" is not an integer port")
+            continue
+        fi
+        num=$((10#${val}))
+        if (( num < 1 || num > 65535 )); then
+            errors+=("${var}=${val} is out of port range (1-65535)")
+            continue
+        fi
+        for i in "${!seen_vars[@]}"; do
+            if (( num == ${seen_vals[$i]} )); then
+                errors+=("port collision: ${var}=${val} equals ${seen_vars[$i]}=${seen_vals[$i]}")
+                break
+            fi
+        done
+        seen_vars+=("${var}")
+        seen_vals+=("${num}")
+    done
+
+    # other configurable ports (range only; no collision requirement)
+    local extra_port_vars=(start_socks_port start_control_port start_http_tunnel_port privoxy_start_port start_dns_port external_privoxy_start_port dns_lb_advertise_port)
+    for var in "${extra_port_vars[@]}"; do
+        val="${!var}"
+        [[ -z "${val}" && "${var}" == "dns_lb_advertise_port" ]] && continue
+        if [[ -z "${val}" ]]; then
+            errors+=("${var} is empty (must be a port 1-65535)")
+            continue
+        fi
+        if [[ ! "${val}" =~ ^[0-9]+$ ]] || (( 10#${val} < 1 || 10#${val} > 65535 )); then
+            errors+=("${var}=\"${val}\" is not a valid port (1-65535)")
+        fi
+    done
+
+    # yes/no booleans
+    local bool_vars=(change_country_onthefly dns_lb_enabled haproxy_spoof_tor_browser_headers include_security_headers_in_http_response release_tor_instance_ready_count tor_http_tunnel_enabled tor_country_datadir_cache)
+    for var in "${bool_vars[@]}"; do
+        val="${!var}"
+        if [[ "${val}" != "yes" && "${val}" != "no" ]]; then
+            errors+=("${var}=\"${val}\" must be yes or no")
+        fi
+    done
+
+    # enums
+    case "${proxy_mode}" in
+        tor|external|both) ;;
+        *) errors+=("proxy_mode=\"${proxy_mode}\" must be tor, external or both") ;;
+    esac
+    case "${host_proxychains_type:-http}" in
+        http|socks5) ;;
+        *) errors+=("host_proxychains_type=\"${host_proxychains_type}\" must be http or socks5") ;;
+    esac
+    if [[ -n "${relay_enforcing_mode}" ]]; then
+        case "${relay_enforcing_mode}" in
+            entry|exit|speed|none) ;;
+            *) errors+=("relay_enforcing_mode=\"${relay_enforcing_mode}\" must be entry, exit, speed or none") ;;
+        esac
+    fi
+
+    # country lists: comma-separated {CC} tokens (my_country_list also RANDOM)
+    local country_lists=(entry_countries exit_countries accepted_countries blacklist_countries my_country_list)
+    for var in "${country_lists[@]}"; do
+        val="${!var}"
+        if [[ "${var}" == "my_country_list" && "${val}" == "RANDOM" ]]; then
+            continue
+        fi
+        if [[ -z "${val}" ]]; then
+            errors+=("${var} is empty (expected comma-separated {CC} list)")
+            continue
+        fi
+        rest="${val}"
+        while :; do
+            token="${rest%%,*}"
+            if [[ ! "${token}" =~ ^\{[A-Z][A-Z]\}$ ]]; then
+                errors+=("${var}: invalid country entry \"${token}\" (expected {CC})")
+                break
+            fi
+            if [[ "${rest}" == *,* ]]; then
+                rest="${rest#*,}"
+            else
+                break
+            fi
+        done
+    done
+
+    # validation URL: http:// or https://
+    val="${external_proxy_validation_url}"
+    if [[ -z "${val}" ]]; then
+        errors+=("external_proxy_validation_url is empty (expected http:// or https:// URL)")
+    elif [[ ! "${val}" =~ ^https?://[^[:space:]]+$ ]]; then
+        errors+=("external_proxy_validation_url=\"${val}\" must be an http:// or https:// URL")
+    fi
+    # HAProxy health check must stay http:// (sent as a plain HTTP request line)
+    val="${haproxy_health_check_url}"
+    if [[ -z "${val}" ]]; then
+        errors+=("haproxy_health_check_url is empty (expected http:// URL)")
+    elif [[ ! "${val}" =~ ^http://[^[:space:]]+$ ]]; then
+        errors+=("haproxy_health_check_url=\"${val}\" must be an http:// URL")
+    fi
+
+    # external proxy sources: [http|socks5|]http(s):// URL or local file path
+    if [[ "${#external_proxy_sources[@]}" -gt 0 ]]; then
+        for i in "${!external_proxy_sources[@]}"; do
+            entry="${external_proxy_sources[$i]}"
+            if [[ -z "${entry}" ]]; then
+                errors+=("external_proxy_sources[${i}] is empty")
+                continue
+            fi
+            rest="${entry}"
+            if [[ "${rest}" == *"|"* ]]; then
+                prefix="${rest%%|*}"
+                case "${prefix}" in
+                    http|socks5) rest="${rest#*|}" ;;
+                    *)
+                        errors+=("external_proxy_sources[${i}]=\"${entry}\" has invalid prefix \"${prefix}\" (use http| or socks5|)")
+                        continue
+                        ;;
+                esac
+            fi
+            if [[ "${rest}" =~ ^[A-Za-z][A-Za-z0-9+.-]*:// ]]; then
+                if [[ ! "${rest}" =~ ^https?://[^[:space:]]+$ ]]; then
+                    errors+=("external_proxy_sources[${i}]=\"${entry}\" must be an http:// or https:// URL (or a local file path)")
+                fi
+            elif [[ -z "${rest}" || "${rest}" =~ [[:space:]] ]]; then
+                errors+=("external_proxy_sources[${i}]=\"${entry}\" is not a valid URL or local file path")
+            fi
+        done
+    fi
+
+    # cross-field sanity
+    if [[ "${external_proxy_validation_attempts}" =~ ^[0-9]+$ && "${external_proxy_validation_required_success}" =~ ^[0-9]+$ ]]; then
+        if (( 10#${external_proxy_validation_required_success} > 10#${external_proxy_validation_attempts} )); then
+            errors+=("external_proxy_validation_required_success (${external_proxy_validation_required_success}) cannot exceed external_proxy_validation_attempts (${external_proxy_validation_attempts})")
+        fi
+    fi
+
+    if [[ "${#errors[@]}" -gt 0 ]]; then
+        echo -e "${yellow_f}$(date +"%d/%m/%Y %H:%M")${reset_f} ${red_f}>>${reset_f} ${red_f}Invalid configuration — g4sp4rz1nh0 cannot run:${reset_f}"
+        for var in "${errors[@]}"; do
+            echo -e "    - ${yellow_f}${var}${reset_f}"
+        done
+        echo -e "  Check conf.d/g4sp4rz1nh0_*.conf (templates in support/templates) and rerun.\n"
+        return 1
+    fi
+    return 0
 }
 
 # g4sp4rz1nh0_advertise_address — reachable IP:host to print/use in client

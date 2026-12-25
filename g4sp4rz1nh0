@@ -49,6 +49,12 @@ fi
 # config: used by g4sp4rz1nh0-docker to pass HAPROXY_LISTEN_ADDR=0.0.0.0.
 apply_env_overrides
 
+# Central config validation (ports, collisions, numerics, {CC} lists, enums,
+# booleans, URLs): aborts with exit 1 on the first preflight.
+if ! validate_g4sp4rz1nh0_config; then
+    exit 1
+fi
+
 # Checking if the essential functions are there
 for file in check_binaries.sh usage.sh message.sh menu.sh check_execution.sh check_structure.sh \
     haproxy.sh tor.sh privoxy.sh dns.sh external_proxies.sh watchdog.sh remote.sh run.sh; do

@@ -33,7 +33,7 @@ conf.d/
                        # loaded in order from g4sp4rz1nh0_config_files in functions/utils.sh;
                        # missing files must be copied manually from support/templates/*.example
 functions/
-  utils.sh             banner, reset_vars, env overrides, port check, secrets, shell proxy
+  utils.sh             banner, reset_vars, env overrides, config validation, port check, secrets, shell proxy
   message.sh           message_info / message_ok / message_error
   usage.sh             help output
   menu.sh              CLI option registry + menu() + check_argument()
@@ -112,6 +112,19 @@ All four host-facing ports are configurable: `haproxy_master_socks_port`
 HAProxy/dnsdist templates and the summaries all read these variables, so
 changing a port in conf rebinds and republishes it everywhere; defaults stay
 the current values.
+
+Preflight config validation (`validate_g4sp4rz1nh0_config` in
+`functions/utils.sh`, called by both `g4sp4rz1nh0` and `g4sp4rz1nh0-docker`
+right after loading `conf.d` and applying env overrides) aborts with exit 1
+before starting anything if a value is invalid: ports must be integers
+1-65535 with no collisions among `haproxy_master_socks_port`,
+`haproxy_master_proxy_port`, `haproxy_master_proxy_stat_port`, `dns_lb_port`
+and `dns_lb_host_port`; timeouts/attempts/workers/limits and
+countries/instances must be numeric; `entry/exit/accepted/blacklist_countries`
+(and `my_country_list` unless `RANDOM`) must be comma-separated `{CC}` lists;
+`proxy_mode` must be `tor`, `external` or `both`; flags must be `yes`/`no`;
+validation/source URLs must be `http://` or `https://` (sources may also be
+local file paths). All problems are listed together in a single error block.
 
 Addresses printed in summaries/status and written into client files come from
 `g4sp4rz1nh0_advertise_address`: `g4sp4rz1nh0_docker_proxy_address` when set,
