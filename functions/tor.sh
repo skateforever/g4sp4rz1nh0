@@ -136,7 +136,7 @@ tor_relay_lines(){
 select_random_countries(){
     local pool selected selected_count
     pool="$(relay_country_pool)"
-    selected="$(printf '%s\n' "${pool}" | tr ',' '\n' | shuf | head -n "${countries}")"
+    selected="$(printf '%s\n' "${pool}" | tr ',' '\n' | random_shuffle | head -n "${countries}")"
     selected_count="$(printf '%s\n' "${selected}" | grep -c .)"
     if [[ "${selected_count}" -lt "${countries}" ]]; then
         message_error "It is not possible to select ${countries} different countries from the ${relay_enforcing_mode} country list (${selected_count} available)."
@@ -249,7 +249,7 @@ run_circuit_renewal_loop(){
     sleep "${total_instances}"
     local expect_file expect_files
     while :; do
-        expect_files="$(find "${tor_dir_temp_files}" -name 'tor_expect.exp' 2>/dev/null | shuf)"
+        expect_files="$(find "${tor_dir_temp_files}" -name 'tor_expect.exp' 2>/dev/null | random_shuffle)"
         for expect_file in ${expect_files}; do
             expect "${expect_file}" > /dev/null 2>&1
             sleep 10
@@ -269,7 +269,8 @@ wait_tor_instances_ready(){
     fi
     while [[ "${ready}" -lt "${tor_total_instances}" ]]; do
         ready=$(grep -l 'Bootstrapped 100%' "${tor_dir_temp_files}"/tor*/"${tor_logname}"* 2>/dev/null | wc -l | awk '{print $1}')
-        tput cup "${position}" 0 2>/dev/null
+        # tput is optional: skip cursor repositioning when absent (no TERM).
+        command -v tput > /dev/null 2>&1 && tput cup "${position}" 0 2>/dev/null
         echo -n "TOR instances ready: ${ready}/${tor_total_instances} ... "
         # Check BEFORE sleeping/counting: all ready on this poll means done
         [[ "${ready}" -ge "${tor_total_instances}" ]] && break

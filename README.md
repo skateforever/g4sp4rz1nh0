@@ -399,7 +399,7 @@ with responsive circuits; the container image ships TOR 0.4.9.x.
 
 Circuit lifecycle (rotation vs latency):
 - `NewCircuitPeriod 30`: consider a fresh circuit every 30s.
-- `MaxCircuitDirtiness 60`, jittered `shuf -i30-60` per instance: a stream
+- `MaxCircuitDirtiness 60`, jittered `random_int 30 60` per instance: a stream
   never reuses a circuit older than ~1 min while new circuits keep coming.
   Lower (15-30) = more anti-correlation rotation, more circuit builds and
   slower failures; Tor default 600 = longer-lived circuits, less noise.

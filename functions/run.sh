@@ -275,7 +275,7 @@ run_g4sp4rz1nh0(){
                 my_country_list="${my_country_list}{TOR_RANDOM_COUNTRY}"$'\n'
             done
         elif [[ "${my_country_list}" != "RANDOM" ]]; then
-            my_country_list="$(printf '%s\n' "${my_country_list}" | tr ',' '\n' | sort -R)"
+            my_country_list="$(printf '%s\n' "${my_country_list}" | tr ',' '\n' | random_shuffle)"
         else
             select_random_countries
         fi

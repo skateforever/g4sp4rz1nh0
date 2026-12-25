@@ -85,7 +85,7 @@ run_country_rotation_watchdog(){
 # country change for <instance> base + random(keep_same..interval) seconds.
 write_next_country_change(){
     local instance="$1" base="${2:-$(date +%s)}" wait_seconds
-    wait_seconds="$(shuf -i "${keep_same_country_for_at_least}"-"${change_country_interval}" -n 1)"
+    wait_seconds="$(random_int "${keep_same_country_for_at_least}" "${change_country_interval}")"
     echo $((base + wait_seconds)) > "${tor_dir_temp_files}/.next_country_change_${instance}"
 }
 
@@ -108,7 +108,7 @@ select_next_country(){
     fi
 
     [[ -z "${available}" ]] && return 1
-    printf '%s\n' "${available}" | shuf -n 1
+    printf '%s\n' "${available}" | random_line
 }
 
 # rotate_instance_country <instance> <current_country> <next_country> —

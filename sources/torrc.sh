@@ -76,7 +76,7 @@ StrictNodes ${torrc_strict_nodes}
 FascistFirewall ${tor_fascist_firewall}
 FirewallPorts ${tor_firewall_ports}
 NewCircuitPeriod ${tor_new_circuit_period}
-MaxCircuitDirtiness $(shuf -i$((tor_max_circuit_dirtiness / 2))-${tor_max_circuit_dirtiness} -n1)
+MaxCircuitDirtiness $(random_int $((tor_max_circuit_dirtiness / 2)) "${tor_max_circuit_dirtiness}")
 MaxClientCircuitsPending ${tor_max_client_circuits_pending}
 SocksTimeout $((tor_circuit_stream_timeout + minimum_timeout))
 UseEntryGuards ${tor_use_entry_guards}

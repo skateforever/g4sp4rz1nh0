@@ -9,6 +9,7 @@
 #   * check_port_available / port_is_in_use                 #
 #   * prepare_runtime_secrets / load_control_password       #
 #   * configure_shell_proxy                                 #
+#   * random_shuffle / random_line / random_int             #
 #                                                           #
 #############################################################
 
@@ -370,6 +371,30 @@ apply_env_overrides(){
         yes) redact_stats_password="no" ;;
         no) redact_stats_password="yes" ;;
     esac
+}
+
+# random_shuffle — shuffle stdin lines in random order. Portable across
+# macOS/BSD and Linux (no GNU shuf): awk tags each line with a random key and
+# sort -n orders by it. Seeded with $$ + $RANDOM so back-to-back calls inside
+# the same second still differ.
+random_shuffle(){
+    awk -v seed="$$${RANDOM}" 'BEGIN { srand(seed) } { printf "%.9f\t%d\t%s\n", rand(), NR, $0 }' \
+        | sort -n | cut -f3-
+}
+
+# random_line — print one random line from stdin (nothing when empty).
+random_line(){
+    random_shuffle | head -n 1
+}
+
+# random_int <min> <max> — print an integer in [min, max] (inclusive).
+random_int(){
+    local min="$1" max="$2"
+    if [[ ! "${min}" =~ ^-?[0-9]+$ || ! "${max}" =~ ^-?[0-9]+$ || "${max}" -lt "${min}" ]]; then
+        return 1
+    fi
+    awk -v min="${min}" -v max="${max}" -v seed="$$${RANDOM}" \
+        'BEGIN { srand(seed); print min + int(rand() * (max - min + 1)) }'
 }
 
 # port_is_in_use — true when the port already has a listening socket.
